@@ -40,7 +40,18 @@ def content_disposition_filename(header):
             return unquote(match.group(2).strip())
     match = _CD_PLAIN.search(header)
     if match:
-        return match.group(1).strip()
+        value = match.group(1)
+        # Πολλοί servers (π.χ. opendata.attica.gov.gr) στέλνουν το όνομα σε ωμό
+        # UTF-8, ενώ η http.client διαβάζει τις κεφαλίδες ως Latin-1 (OD-868).
+        # Όπως οι browsers, δοκιμάζεται πρώτα UTF-8· αν δεν είναι έγκυρο (π.χ.
+        # πραγματικό Latin-1), μένει η αρχική τιμή. Το strip γίνεται μετά: η
+        # Python θεωρεί κενά τα \x85 και \xa0, που είναι τελευταία bytes
+        # γραμμάτων σε UTF-8 (π.χ. «υ» = CF 85, «Π» = CE A0)
+        try:
+            value = value.encode('latin-1').decode('utf-8')
+        except (UnicodeEncodeError, UnicodeDecodeError):
+            pass
+        return value.strip()
     return None
 
 
