@@ -404,7 +404,7 @@ def test_fetch_llms_sections_reports_mismatch(monkeypatch):
 
 
 def _patch_build(monkeypatch, llms, api_markdown):
-    monkeypatch.setattr(gitbook_print, 'get_cached', lambda key, producer: producer())
+    monkeypatch.setattr(gitbook_print, 'get_cached', lambda key, producer, refresh=False: producer())
     monkeypatch.setattr(gitbook_print, 'fetch_space', lambda space_id, token: {
         'title': 'Οδηγοί και τεκμηρίωση', 'pages': SPACE_PAGES,
     })
@@ -511,7 +511,7 @@ def test_get_settings_requires_space_token_and_guides_url(monkeypatch):
 
 def test_get_document_key_includes_space_guides_and_page(monkeypatch):
     keys = []
-    monkeypatch.setattr(gitbook_print, 'get_cached', lambda key, producer: keys.append(key))
+    monkeypatch.setattr(gitbook_print, 'get_cached', lambda key, producer, refresh=False: keys.append(key))
 
     gitbook_print.get_document('SPACE', 'TOKEN', GUIDES_URL)
     gitbook_print.get_document('SPACE', 'TOKEN', GUIDES_URL, 'LEGAL')

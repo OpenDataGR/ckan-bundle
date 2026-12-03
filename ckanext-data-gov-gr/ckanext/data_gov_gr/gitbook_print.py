@@ -46,7 +46,7 @@ SETTINGS_KEYS = (
     'ckanext.data_gov_gr.gitbook.api_token',
     'guides_base_url',
 )
-CACHE_TTL_DEFAULT = 86400
+CACHE_TTL_DEFAULT = 90000
 
 PRINT_TAGS = set(MARKDOWN_TAGS) | {
     'h4', 'h5', 'h6', 'div', 'span', 'figure', 'figcaption', 'details',
@@ -101,13 +101,15 @@ def get_settings():
     return values if all(values) else None
 
 
-def get_cached(key_suffix, producer):
+def get_cached(key_suffix, producer, refresh=False):
     """
     Επιστρέφει την τιμή από τη Redis ή την παράγει με ``producer()``.
 
     Η τιμή αποθηκεύεται ως JSON με TTL από το
     ``ckanext.data_gov_gr.gitbook.pages_cache_ttl``. Το ``None`` (αποτυχία)
     δεν αποθηκεύεται ποτέ, ώστε η επόμενη κλήση να ξαναδοκιμάσει.
+    Με ``refresh`` η τιμή ξαναπαράγεται χωρίς ανάγνωση (σε αποτυχία μένει η παλιά)
+    και τα σφάλματα εγγραφής στη Redis δεν καταπίνονται.
     """
     cache_ttl = int(config.get(CACHE_TTL_KEY, CACHE_TTL_DEFAULT) or 0)
     site_id = (config.get('ckan.site_id') or 'default').strip()
@@ -117,7 +119,7 @@ def get_cached(key_suffix, producer):
     try:
         from ckan.lib.redis import connect_to_redis
         redis_conn = connect_to_redis()
-        cached = redis_conn.get(redis_key)
+        cached = None if refresh else redis_conn.get(redis_key)
         if cached:
             return json.loads(cached)
     except Exception as exc:
@@ -131,6 +133,8 @@ def get_cached(key_suffix, producer):
         try:
             redis_conn.setex(redis_key, cache_ttl, json.dumps(value, ensure_ascii=False))
         except Exception as exc:
+            if refresh:
+                raise
             log.debug('Redis cache write failed for %s: %s', key_suffix, exc)
 
     return value
@@ -593,10 +597,7 @@ def build_document(space_id, token, guides_base_url, page_id=None):
         log.error('GitBook page not found in space %s: %s', space_id, page_id)
         return None
 
-    by_id = get_cached(
-        f'gitbook_llms:{url_hash(guides_root)}',
-        lambda: fetch_llms_sections(guides_root, space['pages']),
-    )
+    by_id = get_llms_sections(guides_root, space['pages'])
     if by_id is None:
         if not page_id:
             # Ο πλήρης οδηγός θα ήθελε ~300 κλήσεις στο API μέσα στο request·
@@ -635,12 +636,24 @@ def build_document(space_id, token, guides_base_url, page_id=None):
     }
 
 
-def get_space(space_id, token):
+def get_space(space_id, token, refresh=False):
     """Η δομή και ο τίτλος του space, από τη Redis ή το GitBook API."""
-    return get_cached(f'gitbook_space:{space_id}', lambda: fetch_space(space_id, token))
+    return get_cached(
+        f'gitbook_space:{space_id}', lambda: fetch_space(space_id, token), refresh=refresh,
+    )
 
 
-def get_document(space_id, token, guides_base_url, page_id=None):
+def get_llms_sections(guides_base_url, pages, refresh=False):
+    """Το llms-full.txt ανά σελίδα (``{page_id: markdown}``), από τη Redis ή τους οδηγούς."""
+    guides_root = guides_base_url.rstrip('/')
+    return get_cached(
+        f'gitbook_llms:{url_hash(guides_root)}',
+        lambda: fetch_llms_sections(guides_root, pages),
+        refresh=refresh,
+    )
+
+
+def get_document(space_id, token, guides_base_url, page_id=None, refresh=False):
     """
     Το έγγραφο εκτύπωσης από τη Redis ή ``build_document``.
 
@@ -648,4 +661,6 @@ def get_document(space_id, token, guides_base_url, page_id=None):
     ``guides_base_url`` να μη σερβίρει παλιό έγγραφο.
     """
     key = f'gitbook_print:{space_id}:{url_hash(guides_base_url)}:{page_id or "full"}'
-    return get_cached(key, lambda: build_document(space_id, token, guides_base_url, page_id))
+    return get_cached(
+        key, lambda: build_document(space_id, token, guides_base_url, page_id), refresh=refresh,
+    )

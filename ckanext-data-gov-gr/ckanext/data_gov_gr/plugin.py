@@ -309,6 +309,9 @@ class DataGovGrPlugin(plugins.SingletonPlugin):
         declaration.declare(root.powerbi_embed_url, "").set_description(
             "Power BI embed URL (used on /stats/powerbi and home previews)."
         )
+        declaration.declare_int(root.stats.total_datasets.cache_ttl, 86400).set_description(
+            "Seconds to cache the /stats/total-datasets weekly series in Redis (0 disables the cache)."
+        )
         declaration.declare(root.user_survey.url, "").set_description(
             "User survey URL (supports {locale} placeholder)."
         )
@@ -494,8 +497,8 @@ class DataGovGrPlugin(plugins.SingletonPlugin):
         declaration.declare(root.gitbook.pdf_auto_print, False).set_description(
             "Auto-trigger the browser print dialog when opening the guides print page (all guides)."
         )
-        declaration.declare(root.gitbook.pages_cache_ttl, 86400).set_description(
-            "Redis cache TTL (seconds) for GitBook data of the guides print pages: space tree (also the per-section dropdown), llms-full.txt and rendered pages. Default: 86400 (1 day)."
+        declaration.declare(root.gitbook.pages_cache_ttl, 90000).set_description(
+            "Redis cache TTL (seconds) for GitBook data of the guides print pages: space tree (also the per-section dropdown), llms-full.txt and rendered pages. Default: 90000 (25 hours)."
         )
         declaration.declare(root.gitbook.pdf_per_page_auto_print, True).set_description(
             "Auto-trigger the browser print dialog when downloading a single-section GitBook PDF."

@@ -8,9 +8,10 @@ from typing import Any, Iterable
 
 import ckan.plugins.toolkit as toolkit
 from ckan import model
+from ckan.lib.redis import is_redis_available
 from ckan.model.system_info import set_system_info
 
-from ckanext.data_gov_gr import helpers, roles
+from ckanext.data_gov_gr import gitbook_print, helpers, roles
 from ckanext.data_gov_gr.logic import hvd_legislation
 
 log = logging.getLogger(__name__)
@@ -36,6 +37,37 @@ def refresh_home_dataset_resources_snapshot() -> dict[str, object]:
         computed_at,
     )
     return payload
+
+
+def refresh_gitbook_guides_cache() -> list[str] | None:
+    """
+    Ξαναχτίζει στη Redis τους οδηγούς GitBook προς λήψη, πριν λήξει η cache.
+
+    Επιστρέφει όσα έγγραφα απέτυχαν (κρατούν το προηγούμενο στιγμιότυπο)
+    ή ``None`` όταν δεν έχουν ρυθμιστεί οι οδηγοί.
+    """
+    settings = gitbook_print.get_settings()
+    if settings is None:
+        return None
+    if not is_redis_available():
+        raise RuntimeError('Redis is not available')
+
+    space_id, token, guides_base_url = settings
+    # Πρώτα δομή και llms-full.txt: το build_document τα διαβάζει μετά από τη Redis
+    space = gitbook_print.get_space(space_id, token, refresh=True)
+    if space is None or gitbook_print.get_llms_sections(
+        guides_base_url, space['pages'], refresh=True
+    ) is None:
+        raise RuntimeError('GitBook space or llms-full.txt could not be refreshed')
+
+    page_ids = [None] + [page['id'] for page in space['pages'] if page.get('id')]
+    return [
+        page_id or 'full'
+        for page_id in page_ids
+        if gitbook_print.get_document(
+            space_id, token, guides_base_url, page_id, refresh=True
+        ) is None
+    ]
 
 
 def _action_context() -> dict[str, Any]:

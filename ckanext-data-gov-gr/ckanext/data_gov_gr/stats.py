@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import datetime
+import json
 import logging
 from collections.abc import Iterable
 from typing import Optional
@@ -10,8 +12,65 @@ import ckanext.stats.stats as core_stats
 
 log = logging.getLogger(__name__)
 
+# Η default τιμή (86400) ορίζεται μόνο στη δήλωση της ρύθμισης στο plugin.py.
+TOTAL_DATASETS_CACHE_TTL_KEY = 'ckanext.data_gov_gr.stats.total_datasets.cache_ttl'
+
+
+def _total_datasets_cache_key() -> str:
+    """
+    Κλειδί Redis για τη σειρά του /stats/total-datasets.
+
+    Περιέχει την τρέχουσα εβδομάδα, ώστε στην αλλαγή εβδομάδας να γίνεται νέος
+    υπολογισμός (αλλιώς η νέα εβδομάδα θα έλειπε από το γράφημα μέχρι τη λήξη
+    του TTL), και έκδοση μορφής (v1) για μελλοντικές αλλαγές της δομής.
+    """
+    site_id = (tk.config.get('ckan.site_id') or 'default').strip()
+    week = core_stats.Stats.get_date_week_started(datetime.date.today()).strftime(core_stats.DATE_FORMAT)
+    return f'ckan:{site_id}:ckanext:data_gov_gr:stats:total_datasets:v1:{week}'
+
 
 class DataGovStats(core_stats.Stats):
+
+    @classmethod
+    def get_num_packages_by_week(cls) -> list[tuple[str, int, int]]:
+        """
+        Εβδομαδιαία σειρά συνολικού πλήθους πακέτων, με cache στο Redis.
+
+        Η σειρά έχει εβδομαδιαία σημεία και αλλάζει αργά, οπότε σερβίρεται από
+        το Redis για ``ckanext.data_gov_gr.stats.total_datasets.cache_ttl``
+        δευτερόλεπτα (0 = χωρίς cache). Αν το Redis δεν είναι διαθέσιμο, γίνεται
+        κανονικός υπολογισμός χωρίς να σπάει η σελίδα.
+        """
+        # Δηλωμένη ως int στο plugin.py, άρα το CKAN επιστρέφει ήδη αριθμό.
+        ttl = tk.config.get(TOTAL_DATASETS_CACHE_TTL_KEY)
+        if not ttl or ttl <= 0:
+            return super().get_num_packages_by_week()
+
+        cache_key = _total_datasets_cache_key()
+        try:
+            from ckan.lib.redis import connect_to_redis
+            raw = connect_to_redis().get(cache_key)
+            if raw:
+                if isinstance(raw, (bytes, bytearray)):
+                    raw = raw.decode('utf-8')
+                rows = json.loads(raw)
+                # Δεχόμαστε μόνο γραμμές (εβδομάδα, πλήθος, σωρευτικό)· αλλιώς
+                # ξαναϋπολογίζουμε και αντικαθιστούμε την τιμή.
+                if isinstance(rows, list) and rows and all(
+                    isinstance(row, list) and len(row) == 3 for row in rows
+                ):
+                    return [tuple(row) for row in rows]
+                log.warning('Μη αναμενόμενη μορφή total_datasets στο Redis (key=%r)· νέος υπολογισμός.', cache_key)
+        except Exception:
+            log.debug('Αποτυχία ανάγνωσης total_datasets από Redis (key=%r).', cache_key, exc_info=True)
+
+        result = super().get_num_packages_by_week()
+        try:
+            from ckan.lib.redis import connect_to_redis
+            connect_to_redis().setex(cache_key, ttl, json.dumps(result))
+        except Exception:
+            log.debug('Αποτυχία εγγραφής total_datasets στο Redis (key=%r).', cache_key, exc_info=True)
+        return result
 
     def datasets_by_publisher_type(self) -> list[tuple[str, str, int]]:
         """Return number of datasets per publisher type with both code and label."""

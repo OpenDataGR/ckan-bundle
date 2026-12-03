@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import datetime
+
 import click
 
 from ckanext.data_gov_gr import commands
@@ -32,6 +34,27 @@ def refresh_home_dataset_resources():
         fg='green',
         bold=True,
     )
+
+
+@data_gov_gr.command(
+    'refresh-gitbook-guides-cache',
+    help='Ανανεώνει στη Redis τους οδηγούς GitBook προς λήψη, πριν λήξει η cache.'
+)
+def refresh_gitbook_guides_cache():
+    try:
+        failed = commands.refresh_gitbook_guides_cache()
+    except Exception as e:
+        raise click.ClickException(str(e))
+
+    if failed is None:
+        click.secho('GitBook guides are not configured; nothing to refresh.', fg='yellow')
+    elif failed:
+        raise click.ClickException(
+            'GitBook guides cache refresh failed for: {0}'.format(', '.join(failed))
+        )
+    else:
+        refreshed_at = datetime.utcnow().replace(microsecond=0).isoformat() + 'Z'
+        click.secho(f'Refreshed GitBook guides cache ({refreshed_at}).', fg='green', bold=True)
 
 
 @data_gov_gr.command(

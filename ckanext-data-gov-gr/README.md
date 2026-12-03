@@ -235,8 +235,11 @@ Optional settings:
     # Χρόνος αποθήκευσης (TTL) σε δευτερόλεπτα στη Redis για τη δομή του GitBook
     # space (και dropdown «Λήψη οδηγού ανά ενότητα»), το llms-full.txt και τις
     # έτοιμες σελίδες εκτύπωσης.
-    # (προαιρετικό, default: 86400 — 1 ημέρα)
-    ckanext.data_gov_gr.gitbook.pages_cache_ttl = 86400
+    # Για προληπτική ανανέωση πριν τη λήξη του TTL τρέξτε μία φορά την ημέρα
+    # (π.χ. με cron `20 2 * * *`) την εντολή:
+    #   ckan -c /etc/ckan/default/production-ckan.ini data-gov-gr refresh-gitbook-guides-cache
+    # (προαιρετικό, default: 90000 — 25 ώρες)
+    ckanext.data_gov_gr.gitbook.pages_cache_ttl = 90000
 
     # Αυτόματο άνοιγμα print dialog κατά τη λήψη PDF μεμονωμένης ενότητας.
     # Ανεξάρτητο από το pdf_auto_print που αφορά τη λήψη όλων των οδηγών.

@@ -234,7 +234,9 @@ class Stats(object):
 
             for pkg_id, date_field in objects:
                 date_ = get_date(date_field)  # type: ignore
-                if date_ >= week_ends:
+                # while (όχι if): αν μεσολαβούν εβδομάδες χωρίς γεγονότα,
+                # γράφονται ως κενές ώστε το γεγονός να μπει στη σωστή εβδομάδα.
+                while date_ >= week_ends:
                     weekly_pkg_ids.append(
                         build_weekly_stats(week_commences, pkg_id_stack)
                     )
@@ -310,23 +312,11 @@ class Stats(object):
                 )
             ).date()
             cls._cumulative_num_pkgs = 0
-            new_pkgs = []
-            deleted_pkgs = []
 
             def build_weekly_stats(
                 week_commences: datetime.date, new_pkg_ids: list[str], deleted_pkg_ids: list[str]
             ) -> tuple[str, int, int]:
                 num_pkgs = len(new_pkg_ids) - len(deleted_pkg_ids)
-                new_pkgs.extend(
-                    pkg.name for pkg in
-                    [model.Session.query(model.Package).get(id)
-                     for id in new_pkg_ids] if pkg
-                )
-                deleted_pkgs.extend(
-                    pkg.name for pkg in
-                    [model.Session.query(model.Package).get(id)
-                     for id in deleted_pkg_ids] if pkg
-                )
                 cls._cumulative_num_pkgs += num_pkgs
                 return (
                     week_commences.strftime(DATE_FORMAT),
@@ -335,16 +325,28 @@ class Stats(object):
                 )
 
             week_ends = first_date
-            today = datetime.date.today()
+            # Μέχρι την τελευταία εβδομάδα των λιστών και όχι μέχρι το «σήμερα»:
+            # αν αλλάξει η εβδομάδα ανάμεσα στις κλήσεις του get_by_week ή υπάρχει
+            # activity σε μελλοντική εβδομάδα (απόκλιση ρολογιού), οι λίστες δεν
+            # τελειώνουν στην ίδια εβδομάδα με το «σήμερα».
+            last_week = max(
+                datetime.datetime.strptime(
+                    new_packages_by_week[-1][0], DATE_FORMAT
+                ),
+                datetime.datetime.strptime(
+                    deleted_packages_by_week[-1][0], DATE_FORMAT
+                ),
+            ).date()
             new_package_week_index = 0
             deleted_package_week_index = 0
             # [(week_commences, num_packages, cumulative_num_pkgs])]
             weekly_numbers: list[tuple[str, int, int]] = []
-            while week_ends <= today:
+            while week_ends <= last_week:
                 week_commences = week_ends
                 week_ends = week_commences + datetime.timedelta(days=7)
                 if (
-                    datetime.datetime.strptime(
+                    new_package_week_index < len(new_packages_by_week)
+                    and datetime.datetime.strptime(
                         new_packages_by_week[new_package_week_index][0],
                         DATE_FORMAT,
                     ).date()
@@ -357,7 +359,8 @@ class Stats(object):
                 else:
                     new_pkg_ids = []
                 if (
-                    datetime.datetime.strptime(
+                    deleted_package_week_index < len(deleted_packages_by_week)
+                    and datetime.datetime.strptime(
                         deleted_packages_by_week[deleted_package_week_index][
                             0
                         ],
