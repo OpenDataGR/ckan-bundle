@@ -25,3 +25,11 @@ groups:
     type: int
     default: 5
     description: Timeout in seconds to use on Resource Proxy requests.
+
+  - key: ckan.resource_proxy.blocked_networks
+    type: list
+    description: >-
+      Additional IPv4 or IPv6 CIDRs denied for direct resource downloads,
+      including organizational services on publicly routable addresses.
+      Separate multiple networks with spaces. When ckan.download_proxy is
+      configured, the external proxy is responsible for filtering destinations.

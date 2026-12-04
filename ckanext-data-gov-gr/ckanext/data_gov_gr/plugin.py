@@ -391,6 +391,10 @@ class DataGovGrPlugin(plugins.SingletonPlugin):
         declaration.declare(root.mqa.access_url_async_enabled, "no").set_description(
             "Enable asynchronous MQA access_url verification via Redis/RQ. Disabled by default."
         )
+        declaration.declare(root.mqa.trusted_domains, "").set_description(
+            "Comma-separated exact hostnames, no wildcards (e.g. data.gov.gr), whose URLs MQA treats as accessible "
+            "(status 200) without any network check. Empty disables it."
+        )
         declaration.declare(root.organization_index.visits_sort.enabled, "no").set_description(
             "Show organization index sort options based on profile visits."
         )

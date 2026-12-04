@@ -12,10 +12,51 @@ import json
 import re
 import requests
 from typing import Dict, Any, List, Optional, Union, Tuple, Literal
+from urllib.parse import urlparse
 
 from ckanext.data_gov_gr.logic import mqa_access_url_cache
 
 log = logging.getLogger(__name__)
+
+TRUSTED_DOMAINS_CONFIG = 'ckanext.data_gov_gr.mqa.trusted_domains'
+TRUSTED_DOMAIN_STATUS = '200 (trusted domain)'
+
+
+def get_trusted_domains() -> frozenset:
+    '''Hostnames του ckanext.data_gov_gr.mqa.trusted_domains (λίστα με κόμμα), σε πεζά.
+
+    Για URL σε αυτά τα hostnames ο έλεγχος προσβασιμότητας θεωρείται επιτυχής χωρίς
+    κλήση δικτύου (OD-882). Κενή ή απούσα παράμετρος: κανένα hostname.
+    '''
+    try:
+        from ckan.common import config
+
+        value = config.get(TRUSTED_DOMAINS_CONFIG, '') or ''
+    except Exception:
+        return frozenset()
+    if isinstance(value, (list, tuple)):
+        value = ','.join(str(v) for v in value)
+    return frozenset(
+        host.strip().lower() for host in re.split(r'[\s,]+', str(value)) if host.strip()
+    )
+
+
+def _get_portal_url_info() -> Tuple[str, frozenset]:
+    '''Hostname του ckan.site_url και οι γλώσσες του portal, για την αφαίρεση του προθέματος γλώσσας.'''
+    try:
+        from ckan.common import config
+
+        site_hostname = urlparse(config.get('ckan.site_url') or '').hostname or ''
+    except Exception:
+        site_hostname = ''
+    try:
+        from ckan.lib import i18n
+
+        # Ίδιο σύνολο με αυτό που αναγνωρίζει το CKAN ως πρόθεμα γλώσσας στα URL
+        locales = frozenset(i18n.get_locales_from_config())
+    except Exception:
+        locales = frozenset()
+    return site_hostname, locales
 
 
 def _is_transient_url_check(archival, status_cls) -> bool:
@@ -106,6 +147,12 @@ class MQACalculator:
         self._access_urls = []  # List of access URLs
         self._download_urls = []  # List of download URLs
         self._resources = []  # List of resources in the current dataset
+        # resource.url χωρίς πρόθεμα γλώσσας → id πόρου, για την αναζήτηση στον archiver·
+        # ξαναχτίζεται όταν αλλάξει η λίστα _resources
+        self._resource_id_by_url = {}
+        self._resource_id_by_url_source = None
+        self.trusted_domains = get_trusted_domains()
+        self._site_hostname, self._site_locales = _get_portal_url_info()
 
         # Set vocabulary names
         self.machine_readable_formats_vocab = machine_readable_formats_vocab or self.DEFAULT_MACHINE_READABLE_FORMATS_VOCAB
@@ -256,6 +303,58 @@ class MQACalculator:
             return download_url.strip()
         return download_url or ''
 
+    def _strip_locale_prefix(self, url: str) -> str:
+        """
+        Αφαιρεί το πρόθεμα γλώσσας (π.χ. /el/, /en/) από URL του ίδιου του portal.
+
+        Σε σελίδα με /el/ ή /en/ το package_show χτίζει το url των uploads με το πρόθεμα,
+        ενώ το αποθηκευμένο access_url/download_url δεν το έχει. Χωρίς κανονικοποίηση η
+        αναζήτηση στον archiver αποτυγχάνει και γίνεται HEAD στο ίδιο το site.
+        """
+        if not isinstance(url, str) or not url or not self._site_hostname or not self._site_locales:
+            return url
+        try:
+            parsed = urlparse(url)
+            hostname = parsed.hostname
+        except ValueError:
+            return url
+        if hostname != self._site_hostname:
+            return url
+        parts = parsed.path.split('/', 2)
+        if len(parts) == 3 and parts[1] in self._site_locales:
+            # Αλλάζει μόνο το path· το υπόλοιπο URL μένει όπως ήταν (π.χ. κενό '?').
+            start = url.find(parsed.netloc) + len(parsed.netloc)
+            return url[:start] + url[start:].replace('/' + parts[1] + '/', '/', 1)
+        return url
+
+    def _find_resource_id(self, url: str) -> Optional[str]:
+        """
+        Id του πρώτου πόρου με resource.url ίδιο με το url, χωρίς το πρόθεμα γλώσσας του portal.
+        """
+        if self._resource_id_by_url_source is not self._resources:
+            mapping = {}
+            for resource in self._resources:
+                resource_url = self._strip_locale_prefix(self._get_resource_url(resource))
+                if isinstance(resource_url, str) and resource_url and resource_url not in mapping:
+                    mapping[resource_url] = resource.get('id')
+            self._resource_id_by_url = mapping
+            self._resource_id_by_url_source = self._resources
+        return self._resource_id_by_url.get(self._strip_locale_prefix(url))
+
+    def _is_trusted_domain(self, url: str) -> bool:
+        """
+        True αν το URL είναι http(s) σε hostname του ckanext.data_gov_gr.mqa.trusted_domains
+        (ακριβές hostname, χωρίς διάκριση πεζών/κεφαλαίων).
+        """
+        if not self.trusted_domains or not url:
+            return False
+        try:
+            parsed = urlparse(url.strip())
+            hostname = parsed.hostname
+        except ValueError:
+            return False
+        return parsed.scheme in ('http', 'https') and bool(hostname) and hostname in self.trusted_domains
+
     def calculate_all_scores(self, dataset_dict: Dict[str, Any]) -> Dict[str, Any]:
         """
         Calculate all MQA scores for a dataset.
@@ -274,6 +373,7 @@ class MQACalculator:
         # Store the resources for this dataset, filtering out bulk download resources
         all_resources = dataset_dict.get('resources', [])
         self._resources = self._filter_bulk_download_resources(all_resources)
+        self._resource_id_by_url_source = None
 
         scores = {
             'findability': self.calculate_findability_score(dataset_dict),
@@ -372,6 +472,14 @@ class MQACalculator:
         if url in self._url_cache:
             return self._url_cache[url]
 
+        # OD-882: URL σε hostname του trusted_domains θεωρείται προσβάσιμο (status 200 βάσει
+        # ρύθμισης) πριν από κάθε κλήση δικτύου, ανεξάρτητα από το url_type: χωρίς Redis,
+        # archiver, HEAD ή ασύγχρονο έλεγχο.
+        if self._is_trusted_domain(url):
+            self._url_cache[url] = True
+            self._status_code_cache[url] = TRUSTED_DOMAIN_STATUS
+            return True
+
         is_access_url = url_role == 'access_url'
         access_url_async_enabled = is_access_url and mqa_access_url_cache.is_async_enabled()
         if access_url_async_enabled:
@@ -389,11 +497,8 @@ class MQACalculator:
             # Το archiver παρακολουθεί μόνο το canonical resource.url.
             # Για access_url / download_url κάνουμε direct check ώστε να μη
             # κληρονομήσουν status όπως "Resource has no URL".
-            resource_id = None
-            for resource in self._resources:
-                if self._get_resource_url(resource) == url:
-                    resource_id = resource.get('id')
-                    break
+            # Η σύγκριση γίνεται χωρίς το πρόθεμα γλώσσας (/el/, /en/) του portal.
+            resource_id = self._find_resource_id(url)
 
             # Αν βρέθηκε resource ID, ελέγχουμε αν υπάρχει archived αποτέλεσμα.
             if resource_id:

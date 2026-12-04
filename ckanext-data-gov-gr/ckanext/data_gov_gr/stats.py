@@ -6,6 +6,7 @@ import logging
 from collections.abc import Iterable
 from typing import Optional
 
+import ckan.model as model
 from ckan.plugins import toolkit as tk
 
 import ckanext.stats.stats as core_stats
@@ -27,6 +28,21 @@ def _total_datasets_cache_key() -> str:
     site_id = (tk.config.get('ckan.site_id') or 'default').strip()
     week = core_stats.Stats.get_date_week_started(datetime.date.today()).strftime(core_stats.DATE_FORMAT)
     return f'ckan:{site_id}:ckanext:data_gov_gr:stats:total_datasets:v1:{week}'
+
+
+def _active_organizations_query(*columns):
+    """
+    Query στους ενεργούς οργανισμούς, με τα ίδια φίλτρα που εφαρμόζει το organization_list.
+
+    Αντικαθιστά το organization_list(all_fields=True), που κάνει ένα
+    organization_show (με αναζήτηση στο Solr για το πλήθος datasets) για κάθε
+    οργανισμό, ενώ οι σελίδες στατιστικών χρειάζονται μόνο λίγες στήλες.
+    """
+    return model.Session.query(*columns).filter(
+        model.Group.state == 'active',
+        model.Group.is_organization.is_(True),
+        model.Group.type == 'organization',
+    )
 
 
 class DataGovStats(core_stats.Stats):
@@ -91,15 +107,19 @@ class DataGovStats(core_stats.Stats):
                 label = tag.get(label_field) or code
                 uri_to_code_label[value_uri] = (code, label)
 
-            orgs = tk.get_action('organization_list')({}, {
-                'all_fields': True,
-                'include_extras': True
-            })
+            # Τύπος εκδότη ανά οργανισμό από το group_extra, με ένα query
+            publisher_types = _active_organizations_query(
+                model.Group.id, model.GroupExtra.value
+            ).join(
+                model.GroupExtra, model.GroupExtra.group_id == model.Group.id
+            ).filter(
+                model.GroupExtra.state == 'active',
+                model.GroupExtra.key == 'publishertype',
+            )
             org_id_to_type: dict[str, tuple[str, str]] = {}
-            for org in orgs:
-                publisher_type_uri = org.get('publishertype')
+            for org_id, publisher_type_uri in publisher_types:
                 if publisher_type_uri and publisher_type_uri in uri_to_code_label:
-                    org_id_to_type[org['id']] = uri_to_code_label[publisher_type_uri]
+                    org_id_to_type[org_id] = uri_to_code_label[publisher_type_uri]
 
             if not org_id_to_type:
                 return []
@@ -142,13 +162,12 @@ class DataGovStats(core_stats.Stats):
     def datasets_by_organization(self) -> list[tuple[str, str, int]]:
         """Return number of datasets per organization."""
         try:
-            orgs = tk.get_action('organization_list')({}, {
-                'all_fields': True,
-                'include_extras': False
-            })
+            # Τίτλος ανά οργανισμό με ένα query
             org_id_to_title: dict[str, str] = {
-                org['id']: (org.get('title') or org.get('name'))
-                for org in orgs
+                org_id: (title or name)
+                for org_id, name, title in _active_organizations_query(
+                    model.Group.id, model.Group.name, model.Group.title
+                )
             }
 
             search = tk.get_action('package_search')({}, {

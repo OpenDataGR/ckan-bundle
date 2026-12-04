@@ -266,8 +266,13 @@ as CKAN.
 You can modify the maximum allowed size for proxied files using the
 :ref:`ckan.resource_proxy.max_file_size` configuration setting.
 
-.. warning:: To prevent exposing internal network resources via the resource proxy,
-   consider setting up a download proxy and configure CKAN with :ref:`ckan.download_proxy`
+Direct downloads use public HTTP(S) destinations. The resource proxy checks
+the resolved IP addresses before each connection, including redirects.
+Set ``ckan.resource_proxy.blocked_networks`` to a space-separated list of
+additional CIDRs if internal services use publicly routable addresses.
+
+When :ref:`ckan.download_proxy` is set, the configured forward proxy handles
+these connections and must enforce the destination restrictions itself.
 
 
 
