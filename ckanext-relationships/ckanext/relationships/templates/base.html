@@ -3,42 +3,10 @@
   {% block scripts %}
     {{ super() }}
 
-      <script>
-
-        // Συνάρτηση που φορτώνει δυναμικά τα script
-        function loadScripts(scripts) {
-            scripts.forEach(src => {
-              const script = document.createElement('script');
-              script.src = src;
-              document.body.appendChild(script);
-            });
-          }
-
-         // Συνάρτηση που φορτώνει δυναμικά τα CSS
-        function loadStyles(styles) {
-            styles.forEach(href => {
-              const link = document.createElement('link');
-              link.rel = 'stylesheet';
-              link.href = href;
-              document.head.appendChild(link);
-            });
-          }
-
-        document.addEventListener('DOMContentLoaded', function() {
-
-          // Διαδικασία φόρτωσης των CSS και JS
-          const path = window.location.pathname;
-
-          if (path.includes('/dataset/') || path.includes('/package/')) {
-            loadScripts([
-            ]);
-
-            loadStyles([
-              '/relationships-tab.css'
-            ]);
-          }
-      });
-      </script>
+    {# Webasset· αποδίδεται στο τέλος του body (render_assets του core base.html). #}
+    {% if '/dataset/' in request.path or '/package/' in request.path %}
+      {% asset 'relationships/relationships-tab-css' %}
+    {% endif %}
 
   {% endblock %}
 

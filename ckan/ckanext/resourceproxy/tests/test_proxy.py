@@ -2,6 +2,7 @@
 
 from io import BytesIO
 import socket
+import time
 from unittest.mock import patch
 
 import pytest
@@ -13,6 +14,7 @@ import responses
 from ckan.common import config
 from ckan.tests import factories, helpers
 
+from ckanext.resourceproxy import preview
 import ckanext.resourceproxy.plugin as proxy
 
 
@@ -22,8 +24,19 @@ JSON_STRING = json.dumps({
     "b": 42})
 
 
+@pytest.fixture
+def inline_transport(monkeypatch):
+    # These route tests mock DNS/Requests in the pytest process. The process
+    # boundary is exercised separately against the real preview supervisor.
+    def run(fetch, options, seconds):
+        deadline = preview.Deadline(time.monotonic() + float(seconds))
+        content_type, encoding, data = fetch(deadline, lambda host, port: None, **options)
+        return content_type, encoding, bytes(data)
+    monkeypatch.setattr(preview, "run_preview", run)
+
+
 @pytest.mark.ckan_config('ckan.plugins', 'resource_proxy')
-@pytest.mark.usefixtures("clean_db", "with_plugins")
+@pytest.mark.usefixtures("clean_db", "with_plugins", "inline_transport")
 @pytest.mark.ckan_config('ckan.download_proxy', 'http://proxy.example.test:3128')
 class TestProxyPrettyfied(object):
 
@@ -183,7 +196,7 @@ class TestProxyPrettyfied(object):
 
 @pytest.mark.ckan_config("ckan.plugins", "resource_proxy")
 @pytest.mark.ckan_config("ckan.download_proxy", "")
-@pytest.mark.usefixtures("clean_db", "with_plugins")
+@pytest.mark.usefixtures("clean_db", "with_plugins", "inline_transport")
 class TestDirectResourceProxy:
     @pytest.fixture
     def preview_url(self):

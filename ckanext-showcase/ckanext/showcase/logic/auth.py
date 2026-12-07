@@ -7,6 +7,7 @@ import logging
 from ..utils import is_user_creator_of_showcase
 from ..utils import is_showcase_approved
 from ..utils import read_showcase
+from . import moderation
 from flask import g
 
 log = logging.getLogger(__name__)
@@ -14,6 +15,7 @@ log = logging.getLogger(__name__)
 
 def get_auth_functions():
     return {
+        'package_show': package_show,
         'ckanext_showcase_create': create,
         'ckanext_showcase_update': update,
         'ckanext_showcase_delete': delete,
@@ -44,9 +46,6 @@ def _is_showcase_admin(context):
 
 
 def _get_logged_user_id(context):
-    if '_showcase_logged_user_id' in context:
-        return context['_showcase_logged_user_id']
-
     # The CKAN action context is authoritative and also works for API,
     # background and test calls that have no active Flask request context.
     if 'user' in context:
@@ -57,9 +56,7 @@ def _get_logged_user_id(context):
         except RuntimeError:
             userobj = None
 
-    user_id = getattr(userobj, 'id', None)
-    context['_showcase_logged_user_id'] = user_id
-    return user_id
+    return getattr(userobj, 'id', None)
 
 
 def can_read_showcase(context, showcase_data_dict):
@@ -82,6 +79,25 @@ def can_read_showcase(context, showcase_data_dict):
         showcase_data_dict,
         logged_user_id,
     )
+
+
+@toolkit.chained_auth_function
+@toolkit.auth_allow_anonymous_access
+def package_show(next_auth, context, data_dict):
+    permission = next_auth(context, data_dict)
+    if not permission['success']:
+        return permission
+
+    reference = data_dict.get('id') or data_dict.get('name_or_id')
+    package = context.get('package')
+    # Nested permission checks can inherit a package from a different action.
+    if not isinstance(package, model.Package) or package.id != reference:
+        package = model.Package.get(reference)
+    if package is None:
+        raise toolkit.ObjectNotFound(toolkit._('Dataset not found'))
+    if package.type == 'showcase' and not can_read_showcase(context, moderation.approval_data(package)):
+        return {'success': False, 'msg': toolkit._('You do not have access to this showcase')}
+    return permission
 
 
 def create(context, data_dict):
@@ -114,34 +130,20 @@ def delete(context, data_dict):
     return {'success': _is_showcase_admin(context)}
 
 
+def can_update_showcase(context, stored, requested_status):
+    if _is_showcase_admin(context):
+        return True
+    user_id = _get_logged_user_id(context)
+    current = stored['approval_status']
+    return bool(user_id and user_id == stored['creator_user_id']
+                and current != 'approved'
+                and requested_status in (None, current, 'pending'))
+
+
 def update(context, data_dict):
-    '''Update a Showcase.
-
-       Μόνο αν ο συνδεδεμένος χρήστης είναι
-       1. Διαχειριστές συστήματος
-       2. Διαχειριστές εφαρμογών μπορούν να κάνουν update ένα showcase
-       3. Δημιουργός της εφαρμογής
-    '''
-    # Ανάκτηση id showcase και αντικειμένου
-    showcase_id = data_dict['id']
-    showcase_data_dict = read_showcase(showcase_id, context)
-
-    # αν είναι approved το showcase μην επιτρέπεις επεξεργασία
-    approved = False
-    if 'approval_status' in showcase_data_dict and showcase_data_dict['approval_status'] == 'approved':
-        approved = True
-
-    # Αν είναι ο ιδιοκτήτης του συνόλου δεδομένων και το showcase είναι σε κατάσταση διαφορετική από approved τότε επέστρεψε true
-    logged_user_id = _get_logged_user_id(context)
-    if not logged_user_id:
-        return {'success': False}
-    is_logged_user_creator_of_showcase = is_user_creator_of_showcase(showcase_data_dict, logged_user_id)
-    if is_logged_user_creator_of_showcase and not approved:
-        return {'success': True}
-
-    # Αν δεν είναι ο ιδιοκτήτης και το showcase δεν είναι σε κατάσταση διαφορετική από approved,
-    #   επέστρεψε true μόνο αν είναι admin
-    return {'success': _is_showcase_admin(context)}
+    stored = moderation.stored_showcase(toolkit.get_or_bust(data_dict, 'id'))
+    requested, _ = moderation.approval_fields(data_dict)
+    return {'success': can_update_showcase(context, stored, requested)}
 
 
 def _can_manage_package_association(context, showcase_id):

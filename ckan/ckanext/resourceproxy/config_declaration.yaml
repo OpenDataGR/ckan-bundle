@@ -33,3 +33,14 @@ groups:
       including organizational services on publicly routable addresses.
       Separate multiple networks with spaces. When ckan.download_proxy is
       configured, the external proxy is responsible for filtering destinations.
+
+  - key: ckan.resource_proxy.total_timeout
+    type: int
+    default: 120
+    description: Maximum seconds per preview across DNS, HEAD, GET, redirects and body.
+
+  - key: ckan.resource_proxy.allowed_host_ports
+    type: list
+    description: >-
+      Space-separated exact host:port exceptions to the default destination
+      ports 80 and 443. Applies to every hop, including with a download proxy.

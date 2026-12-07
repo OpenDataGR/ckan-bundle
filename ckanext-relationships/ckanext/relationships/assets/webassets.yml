@@ -1,0 +1,6 @@
+# CSS του tab «Συσχετίσεις» στις σελίδες dataset (βλ. templates/base.html).
+# Ως webasset παίρνει hash περιεχομένου στο URL, άρα μπορεί να μπει σε μακρά cache.
+relationships-tab-css:
+  output: relationships/%(version)s-relationships-tab.css
+  contents:
+    - relationships-tab.css

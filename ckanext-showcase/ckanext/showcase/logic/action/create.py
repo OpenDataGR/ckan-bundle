@@ -9,6 +9,7 @@ from ckan.lib.navl.dictization_functions import validate
 
 import ckanext.showcase.logic.converters as showcase_converters
 import ckanext.showcase.logic.schema as showcase_schema
+from ckanext.showcase.logic import auth, moderation
 from ckanext.showcase.logic.notifications import send_showcase_created_notifications
 from ckanext.showcase.model import ShowcasePackageAssociation, ShowcaseAdmin
 
@@ -22,8 +23,15 @@ showcase_admin_add_schema = showcase_schema.showcase_admin_add_schema
 def showcase_create(context, data_dict):
     '''Upload the image and continue with package creation.'''
 
+    toolkit.check_access('ckanext_showcase_create', context.copy(), data_dict)
+    data_dict = dict(data_dict)
     # force type to 'showcase'
     data_dict['type'] = 'showcase'
+    requested, extras = moderation.approval_fields(data_dict)
+    if 'extras' in data_dict:
+        data_dict['extras'] = extras
+    status = requested if auth._is_showcase_admin(context) else None
+    data_dict['approval_status'] = status or 'pending'
     upload = uploader.get_uploader('showcase')
 
     upload.update_data_dict(data_dict, 'image_url',
@@ -39,20 +47,17 @@ def showcase_create(context, data_dict):
 
     data_dict["name"] = f"{hex_digest}"
 
-    # Στην δημιουργία του showcase αν δεν είναι admin θα πρέπει να μπαίνει αυτόματατα κατάσταση έγκρισης αναμονής
-    from ckanext.showcase.logic.auth import _is_showcase_admin
-    if not _is_showcase_admin(context):
-        data_dict['approval_status'] = 'pending'
-    effective_approval_status = data_dict.get('approval_status')
-
     # Στην αποθήκευση του showcase επιτρέπουμε σε όλους τους συνδεδεμένους χρήστες να κάνουν προσθήκη εφαρμογής
-    context['ignore_auth'] = True
-    pkg = toolkit.get_action('package_create')(context, data_dict)
+    write_context = toolkit.fresh_context(context)
+    write_context['ignore_auth'] = True
+    if 'return_id_only' in context:
+        write_context['return_id_only'] = context['return_id_only']
+    pkg = toolkit.get_action('package_create')(write_context, data_dict)
     showcase_id = pkg.get('id') if isinstance(pkg, dict) else pkg
 
     try:
         notification_showcase = toolkit.get_action('ckanext_showcase_show')(
-            context,
+            toolkit.fresh_context(context),
             {'id': showcase_id},
         )
     except Exception:
@@ -60,9 +65,9 @@ def showcase_create(context, data_dict):
 
     try:
         send_showcase_created_notifications(
-            context,
+            toolkit.fresh_context(context),
             notification_showcase,
-            requested_status=effective_approval_status,
+            requested_status=data_dict['approval_status'],
         )
     except Exception as e:
         toolkit.error_shout(f"Email sending failed: {e}")

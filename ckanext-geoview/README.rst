@@ -313,8 +313,21 @@ redirects μπορούν να ρυθμιστούν ως εξής::
 
     ckanext.geoview.service_proxy.connect_timeout = 10
     ckanext.geoview.service_proxy.read_timeout = 90
+    ckanext.geoview.service_proxy.total_timeout = 120
+    ckanext.geoview.service_proxy.allowed_host_ports =
     ckanext.geoview.service_proxy.max_redirects = 10
     ckanext.geoview.service_proxy.max_file_size_mb = 3
+
+Το ``total_timeout`` μετρά δευτερόλεπτα από την έναρξη της λήψης, μαζί με το
+DNS, μέχρι την παραλαβή ολόκληρης της απόκρισης. Με τη λήξη του ο proxy
+τερματίζει την τοπική διεργασία λήψης και επιστρέφει HTTP 504. Κάθε νέο
+αίτημα WMS από zoom έχει δικό του χρονικό όριο.
+
+Ο proxy ελέγχει τη θύρα μετά την εφαρμογή του ``force_http_hosts`` και σε κάθε
+redirect. Επιτρέπει τις θύρες 80 και 443. Πρόσθετες θύρες δηλώνονται ως ακριβή
+ζεύγη στο ``allowed_host_ports``, π.χ. ``maps.example.org:8443``, χωρισμένα με
+κενό. Μη επιτρεπόμενη θύρα επιστρέφει HTTP 409 και κάθε επιτρεπόμενο ζεύγος
+περνά από τον ίδιο έλεγχο δημόσιων IP.
 
 Το ``read_timeout`` είναι ο μέγιστος χρόνος αναμονής μεταξύ διαδοχικών bytes
 και όχι συνολικό χρονικό όριο ολόκληρης της απόκρισης. Κάθε redirect

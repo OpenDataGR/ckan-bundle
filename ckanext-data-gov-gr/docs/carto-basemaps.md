@@ -82,9 +82,11 @@ CARTO (raster & vector) και στα σχετικά API keys (OD-814, OD-831).
   αδιαφανές layer `water`. Το φίλτρο `maritime` εφαρμόζεται μόνο σε custom
   styles του v1.
 
-Στην αναζήτηση το `carto_vector.js` φορτώνεται με `?v=` (`search.html`), ώστε
-μετά από deploy να μη μένει στον browser παλιό αντίγραφο. Σε κάθε αλλαγή του
-αρχείου ανεβαίνει και ο αριθμός.
+Στην αναζήτηση το `carto_vector.js` (`assets/javascript/`) φορτώνεται ως
+webasset (`search.html`). Το URL του έχει hash περιεχομένου, οπότε μετά από
+deploy ο browser παίρνει αυτόματα το νέο αρχείο· δεν χρειάζεται `?v=`.
+Το ίδιο ισχύει για το `map_search.js` και για τις βιβλιοθήκες Leaflet/MapLibre
+(`public/vendor/webassets.yml`).
 
 Οι γραμμές `.../vector_style_url` και `.../carto_vector.style_url` που δείχνουν
 στο `/basemaps/carto-positron-el-no-maritime.json` πρέπει να **αφαιρεθούν** από
@@ -189,7 +191,7 @@ ckanext.data_gov_gr.map_search.carto_api_key =
 
 Το `ckanext.data_gov_gr.map_search.basemap` δέχεται και **μη-CARTO** τιμές:
 `osm`, `esri_light_gray`, `eox_osm`. Το URL/attribution αυτών είναι hardcoded
-στο `public/map_search.js` (δεν παραμετροποιούνται από config).
+στο `assets/javascript/map_search.js` (δεν παραμετροποιούνται από config).
 
 ### EOX (`eox_osm`) — προσοχή στο URL
 

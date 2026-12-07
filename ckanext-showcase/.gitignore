@@ -41,3 +41,8 @@ coverage.xml
 
 # Sphinx documentation
 docs/_build/
+
+# Ignore IDE files
+*.iml
+modules.xml
+profiles_settings.xml

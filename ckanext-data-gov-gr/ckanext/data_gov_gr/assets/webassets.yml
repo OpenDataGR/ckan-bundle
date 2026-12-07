@@ -7,3 +7,73 @@ stats_charts:
   extra:
     preload:
       - base/main
+
+# Στατικά αρχεία που πριν σερβίρονταν από το public/ χωρίς hash στο URL.
+# Ως webassets παίρνουν hash περιεχομένου, άρα μπορούν να μπουν σε μακρά cache.
+
+# Κεντρικό CSS του θέματος (όλες οι σελίδες).
+data_gov_gr-css:
+  output: data_gov_gr/%(version)s-data_gov_gr.css
+  contents:
+    - css/data_gov_gr.css
+
+# Φόρμες dataset/πόρων: φορτώνονται από τα snippets που τα χρησιμοποιούν
+# (scheming/form_snippets/repeating_subfields.html, fluent_text.html,
+# fluent_markdown.html, scheming/package/snippets/resource_form.html).
+select-location-css:
+  output: data_gov_gr/%(version)s-select-location.css
+  contents:
+    - css/select-location.css
+
+select-location-js:
+  output: data_gov_gr/%(version)s-select-location.js
+  contents:
+    - javascript/select-location.js
+
+resource-rights-from-license-js:
+  output: data_gov_gr/%(version)s-resource-rights-from-license.js
+  contents:
+    - javascript/resource-rights-from-license.js
+
+dataset-view-js:
+  output: data_gov_gr/%(version)s-dataset-view.js
+  contents:
+    - javascript/dataset-view.js
+
+confirm-modal-js:
+  output: data_gov_gr/%(version)s-ConfirmModal.js
+  contents:
+    - javascript/ConfirmModal.js
+
+# Σελίδα αναζήτησης (package/search.html).
+script-search-js:
+  output: data_gov_gr/%(version)s-script-search.js
+  contents:
+    - javascript/script-search.js
+
+map_search-css:
+  output: data_gov_gr/%(version)s-map_search.css
+  contents:
+    - css/map_search.css
+
+map_search-js:
+  output: data_gov_gr/%(version)s-map_search.js
+  contents:
+    - javascript/map_search.js
+
+carto_vector-js:
+  output: data_gov_gr/%(version)s-carto_vector.js
+  contents:
+    - javascript/carto_vector.js
+
+# Σελίδα επιλογής τύπου νέας εγγραφής (/add_dataset).
+add_dataset-css:
+  output: data_gov_gr/%(version)s-add_dataset.css
+  contents:
+    - css/add_dataset.css
+
+# Σελίδα MQA (package/mqa.html).
+mqa-css:
+  output: data_gov_gr/%(version)s-mqa_styles.css
+  contents:
+    - css/mqa_styles.css

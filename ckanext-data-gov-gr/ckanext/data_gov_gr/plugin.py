@@ -145,6 +145,9 @@ class DataGovGrPlugin(plugins.SingletonPlugin):
         toolkit.add_template_directory(config_, "templates")
         toolkit.add_public_directory(config_, "public")
         toolkit.add_resource("assets", "data_gov_gr")
+        # Βιβλιοθήκες χάρτη (Leaflet/MapLibre): μένουν στο public/vendor/ για τις
+        # εικόνες του Leaflet, αλλά σερβίρονται ως webassets (βλ. webassets.yml εκεί).
+        toolkit.add_resource("public/vendor", "data_gov_gr_vendor")
 
         self._change_valid_name()
         roles.register_org_roles()

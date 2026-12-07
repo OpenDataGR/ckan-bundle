@@ -143,7 +143,7 @@
     }
   }
 
-  // Το script φορτώνεται δυναμικά μετά το DOMContentLoaded (βλ. base.html),
+  // Το script μπορεί να εκτελεστεί πριν ή μετά το DOMContentLoaded,
   // άρα δεν πρέπει να βασιζόμαστε μόνο σε αυτό το event.
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", init);

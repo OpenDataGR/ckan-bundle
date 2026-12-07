@@ -12,33 +12,18 @@ from ckanext.showcase.model import ShowcasePackageAssociation, ShowcaseAdmin
 
 @pytest.mark.usefixtures("with_plugins", "clean_db", "clean_session")
 class TestCreateShowcase(object):
-    def test_showcase_create_no_args(self):
-        """
-        Calling showcase create without args raises ValidationError.
-        """
-        sysadmin = factories.Sysadmin()
-        context = {"user": sysadmin["name"]}
-
-        # no showcases exist.
-        assert (
-            model.Session.query(Package)
-            .filter(Package.type == "showcase")
-            .count()
-            == 0
+    @pytest.mark.parametrize("fields", [{}, {"title": ""}], ids=["omitted", "blank"])
+    def test_creator_without_title_uses_generated_name(self, fields):
+        creator = factories.User()
+        created = toolkit.get_action("ckanext_showcase_create")(
+            {"user": creator["name"]}, fields.copy(),
         )
 
-        with pytest.raises(toolkit.ValidationError):
-            helpers.call_action(
-                "ckanext_showcase_create", context=context,
-            )
-
-        # no showcases (dataset of type 'showcase') created.
-        assert (
-            model.Session.query(Package)
-            .filter(Package.type == "showcase")
-            .count()
-            == 0
-        )
+        stored = Package.get(created["id"])
+        assert stored.name
+        assert stored.title == stored.name
+        assert stored.creator_user_id == creator["id"]
+        assert stored.extras["approval_status"] == "pending"
 
     def test_showcase_create_with_name_arg(self):
         """
@@ -67,34 +52,17 @@ class TestCreateShowcase(object):
             == 1
         )
 
-    def test_showcase_create_with_existing_name(self):
-        """
-        Calling showcase create with an existing name raises ValidationError.
-        """
+    def test_showcase_create_generates_name_when_submitted_name_exists(self):
         sysadmin = factories.Sysadmin()
-        context = {"user": sysadmin["name"]}
-        factories.Dataset(type="showcase", name="my-showcase")
-
-        # a single showcases exist.
-        assert (
-            model.Session.query(Package)
-            .filter(Package.type == "showcase")
-            .count()
-            == 1
+        existing = factories.Dataset(type="showcase", name="my-showcase")
+        created = helpers.call_action(
+            "ckanext_showcase_create", context={"user": sysadmin["name"]},
+            title="Another showcase", name=existing["name"],
         )
 
-        with pytest.raises(toolkit.ValidationError):
-            helpers.call_action(
-                "ckanext_showcase_create", context=context, name="my-showcase",
-            )
-
-        # still only one showcase exists.
-        assert (
-            model.Session.query(Package)
-            .filter(Package.type == "showcase")
-            .count()
-            == 1
-        )
+        assert created["name"] and created["name"] != existing["name"]
+        assert Package.get(created["name"]).id == created["id"]
+        assert Package.get(existing["name"]).id == existing["id"]
 
 
 @pytest.mark.usefixtures("with_plugins", "clean_db", "clean_session")

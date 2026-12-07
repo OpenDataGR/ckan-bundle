@@ -24,4 +24,4 @@ class ServiceProxyController(base.BaseController):
 
     def proxy_service_url(self, map_id):
         url = base.config.get("ckanext.spatial.common_map." + map_id + ".url")
-        return utils.proxy_service_url(self._py_object.request, url)
+        return utils.proxy_service_url(self._py_object.request, url, map_id)

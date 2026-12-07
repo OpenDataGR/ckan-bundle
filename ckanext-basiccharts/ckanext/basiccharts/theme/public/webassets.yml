@@ -1,4 +1,5 @@
 basiccharts_js:
+  output: basiccharts/%(version)s_basiccharts.js
   extra:
     preload:
       - base/main
@@ -17,5 +18,6 @@ basiccharts_js:
     - basiccharts_view.js
 
 basiccharts_css:
+  output: basiccharts/%(version)s_basiccharts.css
   contents:
    - basiccharts.css

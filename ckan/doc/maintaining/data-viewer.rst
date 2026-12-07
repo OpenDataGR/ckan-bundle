@@ -271,6 +271,17 @@ the resolved IP addresses before each connection, including redirects.
 Set ``ckan.resource_proxy.blocked_networks`` to a space-separated list of
 additional CIDRs if internal services use publicly routable addresses.
 
+Destination ports 80 and 443 are allowed. To allow an additional port for one
+provider, set ``ckan.resource_proxy.allowed_host_ports`` to a space-separated
+list of exact pairs such as ``maps.example.org:8443``. The default list is
+empty. The resource proxy checks the initial URL and every redirect before
+connecting. A disallowed destination returns HTTP 409.
+
+``ckan.resource_proxy.total_timeout`` defaults to 120 seconds per preview,
+including DNS, HEAD, GET, redirects and the complete response body. The
+existing ``ckan.resource_proxy.timeout`` still limits individual network
+operations. On expiry CKAN ends the local fetch process and returns HTTP 504.
+
 When :ref:`ckan.download_proxy` is set, the configured forward proxy handles
 these connections and must enforce the destination restrictions itself.
 

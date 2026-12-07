@@ -345,11 +345,13 @@ class TestShowcaseAssociationCleanup(object):
 @pytest.mark.usefixtures("with_plugins", "clean_db", "clean_index")
 class TestShowcaseList(object):
     def test_showcase_list(self):
-        """Showcase list action returns names of showcases in site."""
+        """Showcase list action returns only approved showcases."""
 
-        showcase_one = factories.Dataset(type="showcase")
-        showcase_two = factories.Dataset(type="showcase")
-        showcase_three = factories.Dataset(type="showcase")
+        showcase_one = factories.Dataset(type="showcase", approval_status="approved")
+        showcase_two = factories.Dataset(type="showcase", approval_status="approved")
+        showcase_three = factories.Dataset(type="showcase", approval_status="approved")
+
+        factories.Dataset(type="showcase", approval_status="pending")
 
         showcase_list = helpers.call_action("ckanext_showcase_list")
 
@@ -370,7 +372,7 @@ class TestShowcaseList(object):
         Showcase list action doesn't return normal datasets (of type
         'dataset').
         """
-        showcase_one = factories.Dataset(type="showcase")
+        showcase_one = factories.Dataset(type="showcase", approval_status="approved")
         dataset_one = factories.Dataset()
         dataset_two = factories.Dataset()
 
@@ -609,18 +611,14 @@ class TestPackageShowcaseList(object):
 
         assert showcase_list == []
 
-    def test_package_showcase_list_wrong_showcase_id(self):
-        """
-        Calling ckanext_package_showcase_list with a bad package id raises a
-        ValidationError.
-        """
-        factories.Dataset()["id"]
-
-        with pytest.raises(toolkit.ValidationError):
+    def test_package_showcase_list_unknown_package_id(self):
+        with pytest.raises(toolkit.ValidationError) as error:
             helpers.call_action(
-                "ckanext_package_showcase_list", showcase_id="a-bad-id",
+                "ckanext_package_showcase_list", package_id="unknown-dataset",
             )
+        assert error.value.error_dict == {"package_id": ["Not found: Dataset or API"]}
 
+    @pytest.mark.usefixtures("public_search_context")
     def test_package_showcase_list_showcase_has_package(self):
         """
         Calling ckanext_package_showcase_list with a package that has a
@@ -629,7 +627,7 @@ class TestPackageShowcaseList(object):
         sysadmin = factories.User(sysadmin=True)
 
         package = factories.Dataset()
-        showcase = factories.Dataset(type="showcase")
+        showcase = factories.Dataset(type="showcase", approval_status="approved")
         context = {"user": sysadmin["name"]}
         # create an association
         helpers.call_action(
@@ -648,7 +646,8 @@ class TestPackageShowcaseList(object):
         # The list item should have the correct name property
         assert showcase_list[0]["name"] == showcase["name"]
 
-    def test_package_showcase_list_showcase_has_two_packages(self):
+    @pytest.mark.usefixtures("public_search_context")
+    def test_package_showcase_list_package_has_two_showcases(self):
         """
         Calling ckanext_package_showcase_list with a package that has two
         showcases should return the showcases.
@@ -656,8 +655,8 @@ class TestPackageShowcaseList(object):
         sysadmin = factories.User(sysadmin=True)
 
         package = factories.Dataset()
-        showcase_one = factories.Dataset(type="showcase")
-        showcase_two = factories.Dataset(type="showcase")
+        showcase_one = factories.Dataset(type="showcase", approval_status="approved")
+        showcase_two = factories.Dataset(type="showcase", approval_status="approved")
         context = {"user": sysadmin["name"]}
         # create first association
         helpers.call_action(
@@ -678,8 +677,9 @@ class TestPackageShowcaseList(object):
             "ckanext_package_showcase_list", package_id=package["id"]
         )
 
-        # We've got two items in the showcase_list
-        assert len(showcase_list) == 2
+        assert sorted(item["id"] for item in showcase_list) == sorted(
+            [showcase_one["id"], showcase_two["id"]]
+        )
 
     def test_package_showcase_list_package_isnot_a_showcase(self):
         """
@@ -812,6 +812,7 @@ class TestPackageSearchBeforeSearch(object):
         assert "showcase" not in types
         assert "custom" in types
 
+    @pytest.mark.usefixtures("public_search_context")
     def test_package_search_filter_include_showcase(self):
         """
         package_search filtered to include datasets of type showcase should
@@ -819,19 +820,17 @@ class TestPackageSearchBeforeSearch(object):
         """
         factories.Dataset()
         factories.Dataset()
-        factories.Dataset(type="showcase")
+        approved = factories.Dataset(type="showcase", approval_status="approved")
+        factories.Dataset(type="showcase", approval_status="pending")
         factories.Dataset(type="custom")
 
         search_results = helpers.call_action(
             "package_search", context={}, fq="dataset_type:showcase"
         )["results"]
 
-        types = [result["type"] for result in search_results]
-
-        assert len(search_results) == 1
-        assert "showcase" in types
-        assert "custom" not in types
-        assert "dataset" not in types
+        assert [(result["id"], result["type"]) for result in search_results] == [
+            (approved["id"], "showcase")
+        ]
 
 
 @pytest.mark.usefixtures("with_plugins", "clean_db", "clean_index")

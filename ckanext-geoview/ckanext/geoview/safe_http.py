@@ -28,6 +28,8 @@ from urllib3.exceptions import (
 )
 from urllib3.util import Timeout
 
+from . import preview
+
 
 REDIRECT_STATUSES = frozenset((301, 302, 303, 307, 308))
 
@@ -116,8 +118,8 @@ def _canonical_hostname(hostname: str) -> str:
         raise UnsafeProxyUrl("Local hostnames are not allowed.")
 
     try:
-        return hostname.encode("idna").decode("ascii")
-    except UnicodeError as exc:
+        return preview.canonical_host(hostname)
+    except ValueError as exc:
         raise UnsafeProxyUrl("URL hostname is invalid.") from exc
 
 
@@ -153,7 +155,7 @@ def _validated_addresses(addr_infos: Iterable[tuple]) -> tuple[str, ...]:
     return tuple(addresses)
 
 
-def resolve_and_validate_target(url: str) -> ValidatedTarget:
+def resolve_and_validate_target(url: str, allowed_host_ports=(), report_target=None) -> ValidatedTarget:
     """Parse and resolve one request hop, retaining its public address set."""
     if not isinstance(url, str) or any(ord(character) < 32 for character in url):
         raise UnsafeProxyUrl("URL is malformed.")
@@ -178,9 +180,16 @@ def resolve_and_validate_target(url: str) -> ValidatedTarget:
         raise UnsafeProxyUrl("URL hostname is missing.")
 
     hostname = _canonical_hostname(hostname)
-    port = port or (443 if scheme == "https" else 80)
+    if parts.netloc.endswith(":"):
+        raise UnsafeProxyUrl("URL port is invalid.")
+    if port is None:
+        port = 443 if scheme == "https" else 80
     if not 1 <= port <= 65535:
         raise UnsafeProxyUrl("URL port is invalid.")
+
+    if report_target:
+        report_target(hostname, port)
+    preview.check_port(hostname, port, allowed_host_ports)
 
     try:
         addr_infos = socket.getaddrinfo(
@@ -363,7 +372,7 @@ class PinnedHttpTransport:
             )
         return _PinnedHTTPConnectionPool(**common)
 
-    def request(self, target, *, method, timeout, headers=None, body=None):
+    def request(self, target, *, method, timeout, headers=None, body=None, deadline=None):
         request_headers = dict(headers or {})
         for key in tuple(request_headers):
             if key.lower() == "host":
@@ -375,7 +384,8 @@ class PinnedHttpTransport:
         tls_failed = False
 
         for pinned_ip in target.addresses:
-            pool = self._pool_for(target, pinned_ip, timeout)
+            attempt_timeout = deadline.cap(timeout) if deadline else timeout
+            pool = self._pool_for(target, pinned_ip, attempt_timeout)
             try:
                 raw = pool.urlopen(
                     method,
@@ -386,7 +396,7 @@ class PinnedHttpTransport:
                     redirect=False,
                     preload_content=False,
                     decode_content=False,
-                    timeout=_urllib3_timeout(timeout),
+                    timeout=_urllib3_timeout(attempt_timeout),
                 )
                 return _build_response(
                     target,
@@ -414,7 +424,7 @@ class PinnedHttpTransport:
         if timed_out:
             raise requests.Timeout("Upstream connection timed out.") from last_error
         if tls_failed:
-            raise requests.SSLError("Upstream TLS validation failed.") from last_error
+            raise requests.exceptions.SSLError("Upstream TLS validation failed.") from last_error
         raise requests.ConnectionError(
             "Could not connect to any validated upstream address."
         ) from last_error
@@ -449,6 +459,9 @@ def safe_request(
     body=None,
     max_redirects=10,
     transport=None,
+    deadline=None,
+    allowed_host_ports=(),
+    report_target=None,
 ):
     """Request a URL, independently validating and pinning every hop."""
     method = method.upper()
@@ -463,7 +476,9 @@ def safe_request(
     redirect_count = 0
 
     while True:
-        target = resolve_and_validate_target(current_url)
+        if deadline:
+            deadline.remaining()
+        target = resolve_and_validate_target(current_url, allowed_host_ports, report_target)
         if target.loop_key in visited:
             raise UnsafeProxyUrl("Redirect loop detected.")
         visited.add(target.loop_key)
@@ -474,6 +489,7 @@ def safe_request(
             timeout=timeout,
             headers=current_headers,
             body=current_body,
+            **({"deadline": deadline} if deadline else {}),
         )
         if response.status_code not in REDIRECT_STATUSES:
             return response
@@ -488,10 +504,47 @@ def safe_request(
             raise UnsafeProxyUrl("Too many redirects while proxying URL.")
 
         redirect_count += 1
-        current_url = urljoin(target.url, location)
+        try:
+            current_url = urljoin(target.url, location)
+        except ValueError as exc:
+            raise UnsafeProxyUrl("Invalid redirect URL.") from exc
         method, current_headers, current_body = _redirect_request(
             response.status_code,
             method,
             current_headers,
             current_body,
         )
+
+
+def fetch_preview(deadline, target, *, method, url, headers, body, timeout,
+                  max_redirects, max_file_size, allowed_host_ports):
+    def too_large(size):
+        return preview.PreviewError(
+            409, "Content is too large to be proxied. Allowed file size: %s, Content-Length: %s."
+            % (max_file_size, size), plain=True)
+
+    try:
+        with safe_request(
+            method, url, headers=headers, body=body, timeout=timeout,
+            max_redirects=max_redirects, deadline=deadline,
+            allowed_host_ports=allowed_host_ports, report_target=target,
+        ) as upstream:
+            try:
+                length = int(upstream.headers.get("content-length", ""))
+            except (TypeError, ValueError):
+                length = None
+            if length is not None and length > max_file_size:
+                raise too_large(length)
+            data = bytearray()
+            for chunk in upstream.iter_content(chunk_size=8192):
+                deadline.remaining()
+                if len(data) + len(chunk) > max_file_size:
+                    raise too_large(len(data) + len(chunk))
+                data.extend(chunk)
+            return upstream.headers.get("content-type", "application/octet-stream"), upstream.encoding, data
+    except UnsafeProxyUrl as exc:
+        raise preview.PreviewError(409, "Upstream URL is not allowed.", reason=str(exc)) from exc
+    except requests.Timeout as exc:
+        raise preview.PreviewError(504, "Upstream request timed out.") from exc
+    except requests.ConnectionError as exc:
+        raise preview.PreviewError(502, "Upstream connection error.") from exc

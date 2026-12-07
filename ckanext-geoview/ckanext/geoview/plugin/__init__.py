@@ -120,6 +120,14 @@ class GeoViewBase(p.SingletonPlugin):
             "service. Values above 300 are capped."
         )
         declare_once(
+            geoview.service_proxy.total_timeout, "120",
+            "Total seconds per upstream preview including DNS, redirects and response body."
+        )
+        declare_once(
+            geoview.service_proxy.allowed_host_ports, "",
+            "Space-separated exact host:port exceptions to destination ports 80 and 443."
+        )
+        declare_once(
             geoview.service_proxy.max_redirects,
             "10",
             "Maximum number of independently validated redirects followed by "

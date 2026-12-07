@@ -1,3 +1,5 @@
+from urllib.parse import urlsplit
+
 import pytest
 from bs4 import BeautifulSoup
 
@@ -18,16 +20,24 @@ log = logging.getLogger(__name__)
 
 @pytest.mark.usefixtures("with_plugins", "clean_db", "clean_index")
 class TestShowcaseIndex(object):
+    @pytest.mark.usefixtures("portal_ui")
     def test_showcase_listed_on_index(self, app):
         """
-        An added Showcase will appear on the Showcase index page.
+        The public index lists approved showcases and hides pending ones.
         """
 
-        factories.Dataset(type="showcase", name="my-showcase")
+        approved = factories.Dataset(
+            type="showcase", name="my-showcase", approval_status="approved"
+        )
+        pending = factories.Dataset(
+            type="showcase", name="pending-showcase", approval_status="pending"
+        )
 
         response = app.get("/showcase", status=200)
         assert "1 showcase found" in response.body
-        assert "my-showcase" in response.body
+        links = {a["href"] for a in BeautifulSoup(response.body, "html.parser").select("a[href]")}
+        assert url_for("showcase_blueprint.read", id=approved["name"]) in links
+        assert url_for("showcase_blueprint.read", id=pending["name"]) not in links
 
 
 @pytest.mark.usefixtures("with_plugins", "clean_db", "clean_index")
@@ -50,15 +60,16 @@ class TestShowcaseNewView(object):
         response = app.post(
             url=url_for("showcase_blueprint.new"),
             extra_environ=env,
-            data={"name": "my-showcase"},
+            data={"title": "My showcase", "name": "my-showcase"},
             follow_redirects=False
             )
 
-        # Requested page is the manage_datasets url.
-        assert (
-            url_for("showcase_blueprint.manage_datasets", id="my-showcase")
-            in response.location
-        )
+        created = model.Session.query(model.Package).filter_by(
+            type="showcase", title="My showcase"
+        ).one()
+        assert response.status_code == 302
+        assert urlsplit(response.location).path == url_for(
+            "showcase_blueprint.manage_datasets", id=created.name)
 
     def test_create_showcase(self, app):
         sysadmin = factories.Sysadmin()
@@ -68,17 +79,23 @@ class TestShowcaseNewView(object):
             url=url_for("showcase_blueprint.new"),
             extra_environ=env,
             data={
+                "title": "My test showcase",
                 "name": "my-test-showcase",
                 "image_url": "",
                 "notes": "My new description!"
                 }
             )
 
+        created = model.Session.query(model.Package).filter_by(
+            type="showcase", title="My test showcase"
+        ).one()
         res = app.get(
-            url=url_for("showcase_blueprint.read", id="my-test-showcase"),
+            url=url_for("showcase_blueprint.read", id=created.name),
+            status=200,
+            follow_redirects=False,
             extra_environ=env,
         )
-        assert "my-test-showcase" in res.body
+        assert "My test showcase" in res.body
         assert "My new description!" in res.body
 
 
@@ -183,6 +200,7 @@ class TestDatasetView(object):
             == 0
         )
 
+    @pytest.mark.usefixtures("portal_ui")
     def test_dataset_showcase_page_lists_showcases_two_associations(self, app):
         """
         Two showcases are listed for dataset with two showcase associations.
@@ -191,12 +209,12 @@ class TestDatasetView(object):
         sysadmin = factories.Sysadmin()
         dataset = factories.Dataset(name="my-dataset")
         showcase_one = factories.Dataset(
-            name="my-first-showcase", type="showcase"
+            name="my-first-showcase", type="showcase", approval_status="approved"
         )
         showcase_two = factories.Dataset(
-            name="my-second-showcase", type="showcase"
+            name="my-second-showcase", type="showcase", approval_status="approved"
         )
-        factories.Dataset(name="my-third-showcase", type="showcase")
+        factories.Dataset(name="my-third-showcase", type="showcase", approval_status="approved")
 
         context = {"user": sysadmin["name"]}
         helpers.call_action(
@@ -221,6 +239,7 @@ class TestDatasetView(object):
         assert "my-second-showcase" in response
         assert "my-third-showcase" not in response
 
+    @pytest.mark.usefixtures("portal_ui")
     def test_dataset_showcase_page_add_to_showcase_dropdown_list(self, app):
         """
         Add to showcase dropdown only lists showcases that aren't already
@@ -229,13 +248,16 @@ class TestDatasetView(object):
         sysadmin = factories.Sysadmin()
         dataset = factories.Dataset(name="my-dataset")
         showcase_one = factories.Dataset(
-            name="my-first-showcase", type="showcase"
+            name="my-first-showcase", type="showcase", approval_status="approved"
         )
         showcase_two = factories.Dataset(
-            name="my-second-showcase", type="showcase"
+            name="my-second-showcase", type="showcase", approval_status="approved"
         )
         showcase_three = factories.Dataset(
-            name="my-third-showcase", type="showcase"
+            name="my-third-showcase", type="showcase", approval_status="approved"
+        )
+        pending = factories.Dataset(
+            name="pending-showcase", type="showcase", approval_status="pending"
         )
 
         context = {"user": sysadmin["name"]}
@@ -254,7 +276,9 @@ class TestDatasetView(object):
         assert f'<option value="{showcase_one["id"]}' not in response.body
         assert f'<option value="{showcase_two["id"]}' in response.body
         assert f'<option value="{showcase_three["id"]}' in response.body
+        assert f'<option value="{pending["id"]}' not in response.body
 
+    @pytest.mark.usefixtures("portal_ui")
     def test_dataset_showcase_page_add_showcase_button_submit(self, app):
         """
         Submitting 'Add to showcase' form with selected showcase value creates
@@ -264,9 +288,9 @@ class TestDatasetView(object):
         sysadmin = factories.Sysadmin()
         dataset = factories.Dataset(name="my-dataset")
         showcase_one = factories.Dataset(
-            name="my-first-showcase", type="showcase"
+            name="my-first-showcase", type="showcase", approval_status="approved"
         )
-        factories.Dataset(name="my-second-showcase", type="showcase")
+        factories.Dataset(name="my-second-showcase", type="showcase", approval_status="approved")
         factories.Dataset(name="my-third-showcase", type="showcase")
 
         assert model.Session.query(ShowcasePackageAssociation).count() == 0

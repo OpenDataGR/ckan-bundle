@@ -93,8 +93,8 @@ def _get_user_by_sub(sub):
             user = users[0]
             activate_user_if_deleted(user)
             return user
-    except Exception as e:
-        log.error(f"Error searching for user by sub: {e}")
+    except Exception:
+        log.error("event=sso_user_lookup outcome=failure")
 
     return None
 
@@ -106,7 +106,7 @@ def activate_user_if_deleted(user):
     if user.is_deleted():
         user.activate()
         user.commit()
-        log.info(u'User {} reactivated'.format(user.name))
+        log.info("event=sso_user outcome=reactivated")
 
 def _has_user_data_changed(user, userinfo):
     """
@@ -133,7 +133,6 @@ def _update_user(user, userinfo):
 
     # Ελέγχουμε αν έχουν αλλάξει τα βασικά δεδομένα
     if not _has_user_data_changed(user, userinfo):
-        log.info(f'No changes detected for user {user.name}, skipping update')
         activate_user_if_deleted(user)
         return user
 
@@ -144,23 +143,18 @@ def _update_user(user, userinfo):
         if new_name and new_name != user.name:
             # Ελέγχουμε αν το νέο name είναι διαθέσιμο
             if not model.User.get(new_name):
-                old_name = user.name
                 user.name = new_name
                 model.Session.add(user)
                 model.Session.commit()
-                log.info(f'Username updated from {old_name} to {new_name}')
             else:
                 # Αν το username υπάρχει, δημιουργούμε ένα μοναδικό από το email
                 if userinfo.get('email'):
                     unique_name = ensure_unique_username_from_email(userinfo['email'])
-                    old_name = user.name
                     user.name = unique_name
                     model.Session.add(user)
                     model.Session.commit()
-                    log.info(f'Username {new_name} already exists. Updated from {old_name} to {unique_name}')
                 else:
-                    log.warning(
-                        f'Cannot update username to {new_name} - already exists and no email available for fallback')
+                    log.warning("event=sso_username_update outcome=skipped reason=name_conflict")
 
         context = {
             'ignore_auth': True,
@@ -172,26 +166,21 @@ def _update_user(user, userinfo):
         # Στέλνουμε πάντα το email αν υπάρχει στο userinfo
         if userinfo.get('email'):
             patch_data['email'] = userinfo['email']
-            if userinfo['email'] != user.email:
-                log.debug(f'Email will be patched from {user.email} to {userinfo["email"]}')
 
         if userinfo.get('fullname') and userinfo['fullname'] != user.fullname:
             patch_data['fullname'] = userinfo['fullname']
 
         # Εκτελούμε την ενημέρωση μόνο αν έχουμε κάτι άλλο εκτός από το id
         if len(patch_data) > 1:
-            log.debug(f'Calling user_patch with data: {patch_data}')
             tk.get_action('user_patch')(context, patch_data)
-            changed_fields = [k for k in patch_data.keys() if k != 'id']
-            log.info(f'User {user.name} updated with Keycloak data: {changed_fields}')
 
         # Επιστρέφουμε τον ενημερωμένο χρήστη
         updated_user = model.User.get(user.id)
         activate_user_if_deleted(updated_user)
         return updated_user
 
-    except Exception as e:
-        log.error(f"Error updating user {user.name}: {e}")
+    except Exception:
+        log.error("event=sso_user_update outcome=failure")
         # Αν αποτύχει η ενημέρωση, επιστρέφουμε τον αρχικό χρήστη
         return user
 
@@ -205,7 +194,6 @@ def _create_user(userinfo):
     if email:
         pending_user = _get_pending_user_by_email(email)
         if pending_user:
-            log.info(f'Found pending user with email {email}, updating existing user')
             # Ενημερώνουμε τον pending χρήστη με τα νέα στοιχεία από το Keycloak
             return _update_pending_user(pending_user, userinfo)
 
@@ -231,8 +219,8 @@ def _get_pending_user_by_email(email):
 
         if users:
             return users[0]
-    except Exception as e:
-        log.error(f"Error searching for pending user by email: {e}")
+    except Exception:
+        log.error("event=sso_invitation_lookup outcome=failure")
 
     return None
 
@@ -263,7 +251,6 @@ def _update_pending_user(user, userinfo):
                 if userinfo.get('email'):
                     unique_name = ensure_unique_username_from_email(userinfo['email'])
                     patch_data['name'] = unique_name
-                    log.info(f'Username {new_name} already exists. Using {unique_name} instead')
 
         # Ενημερώνουμε το fullname αν υπάρχει
         if userinfo.get('fullname'):
@@ -284,17 +271,15 @@ def _update_pending_user(user, userinfo):
         patch_data['state'] = model.State.ACTIVE
 
         # Εκτελούμε την ενημέρωση
-        log.debug(f'Calling user_patch for pending user with data: {patch_data}')
         tk.get_action('user_patch')(context, patch_data)
-        changed_fields = [k for k in patch_data.keys() if k != 'id']
-        log.info(f'Pending user {user.name} updated and activated with Keycloak data')
+        log.info("event=sso_invitation outcome=activated")
 
         # Επιστρέφουμε τον ενημερωμένο και ενεργοποιημένο χρήστη
         updated_user = model.User.get(user.id)
         return updated_user
 
-    except Exception as e:
-        log.error(f"Error updating pending user {user.name}: {e}")
+    except Exception:
+        log.error("event=sso_invitation outcome=failure")
         # Αν αποτύχει η ενημέρωση, επιστρέφουμε τον αρχικό χρήστη
         raise
 

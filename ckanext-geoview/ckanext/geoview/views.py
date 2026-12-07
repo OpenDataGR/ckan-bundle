@@ -24,7 +24,7 @@ def proxy_service(id, resource_id):
 def proxy_service_url(map_id):
     url = toolkit.config.get("ckanext.spatial.common_map." + map_id + ".url")
     req = p.toolkit.request
-    return utils.proxy_service_url(req, url)
+    return utils.proxy_service_url(req, url, map_id)
 
 
 def get_blueprints():

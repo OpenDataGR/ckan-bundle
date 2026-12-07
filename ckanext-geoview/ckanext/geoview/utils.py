@@ -4,11 +4,10 @@ import json
 import logging
 from six.moves.urllib.parse import parse_qsl, urlencode, urlsplit
 
-import requests
 
 from ckan import plugins as p
 from ckan.plugins import toolkit
-from ckanext.geoview import safe_http
+from ckanext.geoview import preview, safe_http
 
 log = logging.getLogger(__name__)
 
@@ -24,7 +23,6 @@ SERVICE_PROXY_MAX_REDIRECTS = 10
 SERVICE_PROXY_MAX_CONNECT_TIMEOUT = 60
 SERVICE_PROXY_MAX_READ_TIMEOUT = 300
 SERVICE_PROXY_MAX_REDIRECT_LIMIT = 20
-CHUNK_SIZE = 512
 
 # HTTP request parameters that may conflict with OGC services
 # protocols and should be excluded from proxied calls
@@ -54,14 +52,6 @@ def _plain_text_response(status_code, body):
     response.content_type = "text/plain"
     response.charset = "utf-8"
     return response
-
-
-def _service_proxy_too_large_response(max_file_size, actual_size):
-    message = (
-        "Content is too large to be proxied. Allowed file size: {allowed}, "
-        "Content-Length: {actual}."
-    ).format(allowed=max_file_size, actual=actual_size)
-    return _plain_text_response(409, message)
 
 
 def _as_config_list(value):
@@ -96,7 +86,7 @@ def proxy_service_resource(request, context, data_dict):
     log.info("Proxify resource {id}".format(id=resource_id))
     resource = toolkit.get_action("resource_show")(context, {"id": resource_id})
     url = resource["url"]
-    return proxy_service_url(request, url)
+    return proxy_service_url(request, url, resource_id)
 
 
 def _prepare_service_proxy_request(req, url):
@@ -152,106 +142,43 @@ def _prepare_service_proxy_request(req, url):
     return method, url, headers, body
 
 
-def proxy_service_url(req, url):
-    upstream_response = None
+def proxy_service_url(req, url, source_id=None):
     try:
         method, url, headers, body = _prepare_service_proxy_request(req, url)
+    except safe_http.UnsafeProxyUrl:
+        return toolkit.abort(409, detail="Invalid upstream URL.")
 
-        upstream_response = safe_http.safe_request(
-            method,
-            url,
-            headers=headers,
-            body=body,
-            timeout=(
-                get_service_proxy_connect_timeout(),
-                get_service_proxy_read_timeout(),
-            ),
-            max_redirects=get_service_proxy_max_redirects(),
-        )
-
-        max_file_size = get_service_proxy_max_file_size()
-        content_length = upstream_response.headers.get("content-length")
-        try:
-            declared_size = int(content_length) if content_length else None
-        except (TypeError, ValueError):
-            declared_size = None
-        if declared_size is not None and declared_size > max_file_size:
-            log.warning(
-                "Geoview service proxy rejected an oversized response from %s",
-                _hostname_for_log(url),
-            )
-            return _service_proxy_too_large_response(
-                max_file_size,
-                declared_size,
-            )
-        if toolkit.check_ckan_version("2.9"):
-            from flask import make_response
-
-            response = make_response()
-        else:
-            response = toolkit.response
-
-        response.content_type = upstream_response.headers.get(
-            "content-type", "application/octet-stream"
-        )
-        if upstream_response.encoding:
-            response.charset = upstream_response.encoding
-
-        length = 0
-        for chunk in upstream_response.iter_content(chunk_size=CHUNK_SIZE):
-            length += len(chunk)
-            if length > max_file_size:
-                log.warning(
-                    "Geoview service proxy stopped an oversized stream from %s",
-                    _hostname_for_log(url),
-                )
-                return _service_proxy_too_large_response(max_file_size, length)
-
-            if toolkit.check_ckan_version("2.9"):
-                response.data += chunk
-            else:
-                response.body_file.write(chunk)
-
-    except safe_http.UnsafeProxyUrl as error:
-        log.warning(
-            "Geoview service proxy blocked host %s: %s",
-            _hostname_for_log(url),
-            error,
-        )
-        toolkit.abort(
-            409,
-            detail="Could not proxy resource because the upstream URL is not allowed.",
-        )
-    except requests.exceptions.Timeout:
-        log.warning(
-            "Geoview service proxy timed out while contacting host %s",
-            _hostname_for_log(url),
-        )
-        toolkit.abort(
-            504,
-            detail="Could not proxy resource because the connection timed out.",
-        )
-    except requests.exceptions.ConnectionError as error:
-        log.warning(
-            "Geoview service proxy could not connect to host %s: %s",
-            _hostname_for_log(url),
-            error,
-        )
-        toolkit.abort(
-            502,
-            detail="Could not proxy resource because an upstream connection error occurred.",
-        )
-    finally:
-        if upstream_response is not None:
-            upstream_response.close()
-    return response
-
-
-def _hostname_for_log(url):
+    prefix = "ckanext.geoview.service_proxy."
     try:
-        return urlsplit(url).hostname or "<missing>"
-    except (TypeError, ValueError):
-        return "<invalid>"
+        exceptions = preview.allowed_ports(toolkit.config.get(prefix + "allowed_host_ports"))
+        options = dict(
+            method=method, url=url, headers=headers, body=body,
+            timeout=(get_service_proxy_connect_timeout(), get_service_proxy_read_timeout()),
+            max_redirects=get_service_proxy_max_redirects(),
+            max_file_size=get_service_proxy_max_file_size(), allowed_host_ports=exceptions,
+        )
+        content_type, encoding, data = preview.run_preview(
+            safe_http.fetch_preview, options, toolkit.config.get(prefix + "total_timeout", 120))
+    except (ValueError, TypeError):
+        log.error("Invalid geoview service proxy configuration")
+        return toolkit.abort(503, detail="Invalid geoview service proxy configuration.")
+    except preview.PreviewError as exc:
+        log.warning("Geoview proxy source=%s host=%s port=%s elapsed=%.3fs status=%s reason=%s",
+                    source_id, exc.host, exc.port, exc.elapsed, exc.status, exc.reason)
+        if exc.plain:
+            return _plain_text_response(exc.status, str(exc))
+        return toolkit.abort(exc.status, detail=str(exc))
+
+    if toolkit.check_ckan_version("2.9"):
+        from flask import make_response
+        response = make_response(data)
+    else:
+        response = toolkit.response
+        response.body_file.write(data)
+    response.content_type = content_type
+    if encoding:
+        response.charset = encoding
+    return response
 
 
 def get_common_map_config():

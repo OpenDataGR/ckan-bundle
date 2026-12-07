@@ -1,5 +1,6 @@
 import ckan.lib.uploader as uploader
 import ckan.plugins.toolkit as toolkit
+from ckanext.showcase.logic import auth, moderation
 from ckanext.showcase.logic.notifications import (
     send_showcase_status_change_notifications,
 )
@@ -34,55 +35,44 @@ def _build_updated_showcase_for_notifications(context, existing_pkg, data_dict, 
 
 
 def showcase_update(context, data_dict):
-    # Ανάκτηση του υφιστάμενου showcase για να πάρουμε το πραγματικό παλιό image_url
-    try:
-        existing_pkg = toolkit.get_action('ckanext_showcase_show')(
-            context,
-            {'id': data_dict['id']},
-        )
-        old_image_url = existing_pkg.get('image_url', '')
-    except Exception:
-        # Αν αποτύχει η ανάκτηση, δεν περνάμε παλιό filename
-        existing_pkg = {}
-        old_image_url = ''
+    # CKAN's action wrapper shares an audit stack with check_access. A shallow
+    # copy preserves that stack without changing the caller's authorization.
+    check_context = dict(context, ignore_auth=False)
+    toolkit.check_access('ckanext_showcase_update', check_context, data_dict)
+    actor = toolkit.fresh_context(check_context)
 
-    # Περνάμε το πραγματικό παλιό image_url ως old_filename
-    # Μόνο αν δεν είναι κενό και δεν είναι HTTP URL
-    old_filename = None
-    if (old_image_url and
-            old_image_url.strip() and
-            not old_image_url.startswith('http')):
-        old_filename = old_image_url
+    stored = moderation.stored_showcase(toolkit.get_or_bust(data_dict, 'id'), lock=True)
+    data_dict = dict(data_dict)
+    requested, extras = moderation.approval_fields(data_dict)
+    if 'extras' in data_dict:
+        data_dict['extras'] = extras
+    if requested is None:
+        requested = stored['approval_status'] if auth._is_showcase_admin(actor) else 'pending'
+    # The state may have changed since the initial permission check.
+    if not auth.can_update_showcase(actor, stored, requested):
+        raise toolkit.NotAuthorized(toolkit._('Not authorized to edit this Showcase'))
+    data_dict['approval_status'] = requested
 
+    existing_pkg = toolkit.get_action('ckanext_showcase_show')(
+        toolkit.fresh_context(actor), {'id': stored['id']})
+    old_image_url = existing_pkg.get('image_url') or ''
+    old_filename = old_image_url if old_image_url and not old_image_url.startswith('http') else None
     upload = uploader.get_uploader('showcase', old_filename)
-
-    upload.update_data_dict(data_dict, 'image_url',
-                            'image_upload', 'clear_upload')
-
+    upload.update_data_dict(data_dict, 'image_url', 'image_upload', 'clear_upload')
     upload.upload(uploader.get_max_image_size())
 
-    # TODO: Να ελεγχθεί αν έχει side effects
-
-    # Αν δεν υπάρχει το πεδίο approval_status,
-    #   που σημαίνει ότι γίνεται update από φόρμα που δεν στέλνει το πεδίο,
-    #   δηλαδή από κάποιον πέραν του διαχειριστή, από τον δημιουργό του showcase, τον πολίτη,
-    #   ορίζουμε την προεπιλεγμένη τιμή
-    if 'approval_status' not in data_dict:
-        data_dict['approval_status'] = 'pending'
-
-    # Κάνουμε skip τους ελέγχους για την αποθήκευση των πακέτων
-    context['ignore_auth'] = True
-    pkg = toolkit.get_action('package_update')(context, data_dict)
+    write_context = toolkit.fresh_context(actor)
+    write_context['ignore_auth'] = True
+    if 'return_id_only' in context:
+        write_context['return_id_only'] = context['return_id_only']
+    pkg = toolkit.get_action('package_update')(write_context, data_dict)
     updated_showcase = _build_updated_showcase_for_notifications(
-        context,
-        existing_pkg,
-        data_dict,
-        pkg,
+        toolkit.fresh_context(actor), existing_pkg, data_dict, pkg,
     )
 
     try:
         send_showcase_status_change_notifications(
-            context,
+            actor,
             existing_pkg,
             updated_showcase,
         )

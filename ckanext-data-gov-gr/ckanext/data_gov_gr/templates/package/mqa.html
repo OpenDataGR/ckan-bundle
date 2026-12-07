@@ -340,8 +340,14 @@
 {% endblock %}
 
 {% block styles %}
+  {#
+    Το mqa_styles.css αποδίδεται πριν από το CSS του θέματος (main.css), όπως
+    πριν γίνει webasset· αλλιώς οι κανόνες του υπερισχύουν π.χ. του .row και
+    αλλάζει η εμφάνιση της σελίδας.
+  #}
+  {% asset 'data_gov_gr/mqa-css' %}
+  {{ h.render_assets('style') }}
   {{ super() }}
-  <link rel="stylesheet" href="/mqa_styles.css" />
 {% endblock %}
 
 {% block scripts %}

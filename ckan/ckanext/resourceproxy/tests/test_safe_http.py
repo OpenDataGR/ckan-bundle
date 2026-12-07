@@ -38,7 +38,8 @@ def test_https_redirect_uses_validated_addresses_and_original_tls_names(method):
     ]) as dns, patch.object(urllib3, "HTTPSConnectionPool") as pools:
         pool = pools.return_value
         pool.urlopen.side_effect = [raw_redirect, raw_ok]
-        with safe_http.direct_request(method, urls[0], timeout=5, headers={}) as r:
+        with safe_http.direct_request(method, urls[0], timeout=5, headers={},
+                                      allowed_host_ports={("data.example.org", 8443)}) as r:
             assert r.status_code == 200
         assert dns.call_count == 2
         for call, address, host in zip(pools.call_args_list,
@@ -87,3 +88,46 @@ def test_failed_connection_closes_pool(upstream_error, expected):
                                           timeout=5, headers={}):
                 pytest.fail("unavailable origin returned a response")
         pools.return_value.close.assert_called_once()
+
+
+def test_port_rejected_before_dns_and_exception_still_requires_public_addresses():
+    url = "https://maps.example.org:8443/preview"
+    with patch.object(socket, "getaddrinfo", return_value=dns_answers("127.0.0.1")) as dns:
+        with pytest.raises(safe_http.preview.PreviewError) as denied:
+            with safe_http.direct_request("GET", url, timeout=5, headers={}):
+                pytest.fail("unexpected response")
+        assert denied.value.status == 409
+        dns.assert_not_called()
+        with pytest.raises(safe_http.UnsafeProxyUrl):
+            with safe_http.direct_request("GET", url, timeout=5, headers={},
+                                          allowed_host_ports={("maps.example.org", 8443)}):
+                pytest.fail("unexpected response")
+        dns.assert_called_once()
+
+
+def test_head_fallback_and_redirect_share_remaining_time(monkeypatch):
+    now = [0]
+    monkeypatch.setattr(safe_http.preview.time, "monotonic", lambda: now[0])
+    timeouts = []
+
+    def reply(method, path, **kwargs):
+        timeouts.append(kwargs["timeout"])
+        now[0] += 3
+        status, headers = 200, {}
+        if method == "HEAD":
+            status = 405
+        elif path == "/start":
+            status, headers = 302, {"Location": "/finish"}
+        return urllib3.response.HTTPResponse(
+            status=status, headers=headers, body=BytesIO(b"ok"), preload_content=False)
+
+    with patch.object(socket, "getaddrinfo", return_value=dns_answers("8.8.8.8")), patch.object(
+            urllib3, "HTTPSConnectionPool") as pools:
+        pools.return_value.urlopen.side_effect = reply
+        _, _, body = safe_http.fetch_preview(
+            safe_http.preview.Deadline(10), lambda host, port: None,
+            url="https://maps.example.org/start", timeout=20, headers={},
+            blocked_networks=(), allowed_host_ports=(), proxy=None,
+            max_file_size=1024, chunk_size=128)
+    assert timeouts == [10, 7, 4]
+    assert body == b"ok"

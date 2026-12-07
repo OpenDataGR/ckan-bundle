@@ -46,19 +46,15 @@ def check_edit_view_auth(id):
 
 
 def check_new_view_auth():
+    """Check the current visitor's Showcase creation permission."""
     context = {
         'model': model,
         'session': model.Session,
-        'user': tk.g.user or tk.g.author,
+        'user': tk.g.user,
         'auth_user_obj': tk.g.userobj,
         'save': 'save' in tk.request.args
     }
 
-    # Check access here, then continue with PackageController.new()
-    # PackageController.new will also check access for package_create.
-    # This is okay for now, while only sysadmins can create Showcases, but
-    # may not work if we allow other users to create Showcases, who don't
-    # have access to create dataset package types. Same for edit below.
     try:
         tk.check_access('ckanext_showcase_create', context)
     except tk.NotAuthorized:

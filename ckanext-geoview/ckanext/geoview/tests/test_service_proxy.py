@@ -141,3 +141,22 @@ def test_legacy_post_preserves_body_content_type_and_resource_query(
 def test_missing_scheme_or_host_is_rejected_before_network(url):
     with pytest.raises(safe_http.UnsafeProxyUrl):
         utils._prepare_service_proxy_request(FakeRequest(), url)
+
+
+def test_port_checked_after_force_http(monkeypatch):
+    monkeypatch.setitem(utils.toolkit.config, "ckanext.geoview.force_http_hosts", "maps.example.test")
+    _, url, _, _ = utils._prepare_service_proxy_request(
+        FakeRequest(), "https://maps.example.test:8080/wms")
+    assert url.startswith("http://")
+    monkeypatch.setattr(safe_http.socket, "getaddrinfo", lambda *a, **k: pytest.fail("unexpected DNS"))
+    with pytest.raises(safe_http.preview.PreviewError) as denied:
+        safe_http.resolve_and_validate_target(url)
+    assert denied.value.status == 409
+
+
+def test_invalid_port_configuration_fails_before_fetch(monkeypatch):
+    monkeypatch.setitem(utils.toolkit.config, "ckanext.geoview.service_proxy.allowed_host_ports",
+                        "*.example.test:8443")
+    monkeypatch.setattr(utils.preview, "run_preview", lambda *args: pytest.fail("unexpected fetch"))
+    monkeypatch.setattr(utils.toolkit, "abort", lambda status, **kwargs: status)
+    assert utils.proxy_service_url(FakeRequest(), "https://maps.example.test/") == 503

@@ -1,6 +1,8 @@
 {% ckan_extends %}
 
 {% block basic_fields %}
+  {# Συμπλήρωση/συγχρονισμός των «Δικαιωμάτων» από την άδεια του πόρου. #}
+  {% asset 'data_gov_gr/resource-rights-from-license-js' %}
   {%- if not dataset_type -%}
     <p>
     dataset_type not passed to template. your version of CKAN

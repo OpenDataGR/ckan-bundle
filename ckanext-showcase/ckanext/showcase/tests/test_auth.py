@@ -23,6 +23,7 @@ def _get_request(app, url, status):
 
 
 @pytest.mark.usefixtures("with_plugins", "clean_db", "clean_index")
+@pytest.mark.usefixtures("portal_ui")
 class TestShowcaseAuthIndex(object):
     def test_auth_anon_user_can_view_showcase_index(self, app):
         """An anon (not logged in) user can view the Showcases index."""
@@ -53,9 +54,9 @@ class TestShowcaseAuthIndex(object):
         # test for new showcase link in response
         assert "/showcase/new" not in response.body
 
-    def test_auth_logged_in_user_cant_see_add_showcase_button(self, app):
+    def test_auth_logged_in_user_can_see_add_showcase_button(self, app):
         """
-        A logged in user can't see the Add Showcase button on the showcase
+        A logged in user can see the Add Showcase button on the showcase
         index page.
         """
 
@@ -68,7 +69,7 @@ class TestShowcaseAuthIndex(object):
         )
 
         # test for new showcase link in response
-        assert "/showcase/new" not in response.body
+        assert "/showcase/new" in response.body
 
     def test_auth_sysadmin_can_see_add_showcase_button(self, app):
         """
@@ -247,14 +248,31 @@ class TestShowcaseAuthDetails(object):
 
         assert json_response["success"]
 
-    def test_auth_anon_user_cant_view_pending_showcase_details(self, app):
-        factories.Dataset(
+    @pytest.mark.ckan_config("ckan.plugins", "showcase")
+    @pytest.mark.parametrize("lookup", ["name", "id"])
+    def test_auth_anon_user_cant_view_pending_showcase_details(self, app, lookup):
+        """MSA-2026-002-190: pending Showcase content stays off the anonymous web page."""
+        creator = factories.User()
+        notes = "Pending showcase description for the review team"
+        showcase = factories.Dataset(
+            user=creator,
             type="showcase",
             name="pending-showcase",
+            notes=notes,
             approval_status="pending",
         )
+        url = "/showcase/{}".format(showcase[lookup])
 
-        app.get("/showcase/pending-showcase", status=403)
+        anonymous_page = app.get(url, status=403, follow_redirects=False)
+        assert notes not in anonymous_page.body
+
+        creator_page = app.get(
+            url,
+            status=200,
+            follow_redirects=False,
+            extra_environ={"REMOTE_USER": str(creator["name"])},
+        )
+        assert notes in creator_page.body
 
     def test_auth_other_user_cant_view_pending_showcase_details(self, app):
         creator = factories.User()
@@ -408,25 +426,30 @@ class TestShowcaseAuthDetails(object):
 @pytest.mark.usefixtures("with_plugins", "clean_db", "clean_index")
 class TestShowcaseAuthCreate(object):
     def test_auth_anon_user_cant_view_create_showcase(self, app):
-        """
-        An anon (not logged in) user can't access the create showcase page.
-        """
-        if toolkit.check_ckan_version(min_version='2.10.0'):
-            _get_request(app, "/showcase/new", status=401)
+        if toolkit.check_ckan_version(min_version="2.10.0"):
+            response = app.get("/showcase/new", status=401, follow_redirects=False)
+            assert 'id="dataset-edit"' not in response.body
         else:
-            # Remove when dropping support for 2.9
             _get_request(app, "/showcase/new", status=302)
 
-    def test_auth_logged_in_user_cant_view_create_showcase_page(self, app):
+    def test_anonymous_user_cannot_submit_showcase(self):
+        with pytest.raises(toolkit.NotAuthorized):
+            toolkit.get_action("ckanext_showcase_create")(
+                {"user": ""}, {"title": "Anonymous submission"}
+            )
+
+    def test_auth_logged_in_user_can_view_create_showcase_page(self, app):
         """
-        A logged in user can't access the create showcase page.
+        A logged in user can access the create showcase page.
         """
         user = factories.User()
-        app.get(
+        response = app.get(
             "/showcase/new",
-            status=401,
+            status=200,
+            follow_redirects=False,
             extra_environ={"REMOTE_USER": str(user["name"])},
         )
+        assert 'id="dataset-edit"' in response.body
 
     def test_auth_sysadmin_can_view_create_showcase_page(self, app):
         """
@@ -500,7 +523,7 @@ class TestShowcaseAuthEdit(object):
         """
         factories.Dataset(type="showcase", name="my-showcase")
         if toolkit.check_ckan_version(min_version='2.10.0'):
-            _get_request(app, "/showcase/edit/my-showcase", status=401)
+            _get_request(app, "/showcase/edit/my-showcase", status=403)
         else:
             # Remove when dropping support for 2.9
             _get_request(app, "/showcase/edit/my-showcase", status=302)
@@ -516,7 +539,7 @@ class TestShowcaseAuthEdit(object):
 
         app.get(
             "/showcase/edit/my-showcase",
-            status=401,
+            status=403,
             extra_environ={"REMOTE_USER": str(user["name"])},
         )
 
@@ -562,7 +585,7 @@ class TestShowcaseAuthEdit(object):
 
         factories.Dataset(type="showcase", name="my-showcase")
         if toolkit.check_ckan_version(min_version='2.10.0'):
-            _get_request(app, "/showcase/manage_datasets/my-showcase", status=401)
+            _get_request(app, "/showcase/manage_datasets/my-showcase", status=403)
         else:
             # Remove when dropping support for 2.9
             _get_request(app, "/showcase/manage_datasets/my-showcase", status=302)
@@ -578,7 +601,7 @@ class TestShowcaseAuthEdit(object):
 
         app.get(
             "/showcase/manage_datasets/my-showcase",
-            status=401,
+            status=403,
             extra_environ={"REMOTE_USER": str(user["name"])},
         )
 
@@ -679,6 +702,7 @@ class TestShowcaseAuthEdit(object):
             extra_environ={"REMOTE_USER": str(user["name"])},
         )
 
+    @pytest.mark.usefixtures("portal_ui")
     def test_auth_anon_user_cant_view_addtoshowcase_dropdown_dataset_showcase_list(
         self, app
     ):
@@ -687,7 +711,7 @@ class TestShowcaseAuthEdit(object):
         from a datasets showcase list page.
         """
 
-        factories.Dataset(name="my-showcase", type="showcase")
+        factories.Dataset(name="my-showcase", type="showcase", approval_status="approved")
         factories.Dataset(name="my-dataset")
 
         showcase_list_response = app.get(
@@ -696,6 +720,7 @@ class TestShowcaseAuthEdit(object):
 
         assert "showcase-add" not in showcase_list_response.body
 
+    @pytest.mark.usefixtures("portal_ui")
     def test_auth_normal_user_cant_view_addtoshowcase_dropdown_dataset_showcase_list(
         self, app
     ):
@@ -705,7 +730,7 @@ class TestShowcaseAuthEdit(object):
         """
         user = factories.User()
 
-        factories.Dataset(name="my-showcase", type="showcase")
+        factories.Dataset(name="my-showcase", type="showcase", approval_status="approved")
         factories.Dataset(name="my-dataset")
 
         showcase_list_response = app.get(
@@ -716,6 +741,7 @@ class TestShowcaseAuthEdit(object):
 
         assert "showcase-add" not in showcase_list_response.body
 
+    @pytest.mark.usefixtures("portal_ui")
     def test_auth_sysadmin_can_view_addtoshowcase_dropdown_dataset_showcase_list(
         self, app
     ):
@@ -725,7 +751,7 @@ class TestShowcaseAuthEdit(object):
         """
         user = factories.Sysadmin()
 
-        factories.Dataset(name="my-showcase", type="showcase")
+        factories.Dataset(name="my-showcase", type="showcase", approval_status="approved")
         factories.Dataset(name="my-dataset")
 
         showcase_list_response = app.get(
@@ -736,6 +762,7 @@ class TestShowcaseAuthEdit(object):
 
         assert "showcase-add" in showcase_list_response.body
 
+    @pytest.mark.usefixtures("portal_ui")
     def test_auth_showcase_admin_can_view_addtoshowcase_dropdown_dataset_showcase_list(
         self, app
     ):
@@ -751,7 +778,7 @@ class TestShowcaseAuthEdit(object):
             "ckanext_showcase_admin_add", context={}, username=user["name"]
         )
 
-        factories.Dataset(name="my-showcase", type="showcase")
+        factories.Dataset(name="my-showcase", type="showcase", approval_status="approved")
         factories.Dataset(name="my-dataset")
 
         showcase_list_response = app.get(
@@ -990,10 +1017,10 @@ class TestShowcaseAuthManageShowcaseAdmins(object):
         page.
         """
         if toolkit.check_ckan_version(min_version='2.10.0'):
-            _get_request(app, "/showcase/new", status=401)
+            _get_request(app, "/ckan-admin/showcase_admins", status=401)
         else:
             # Remove when dropping support for 2.9
-            _get_request(app, "/showcase/new", status=302)
+            _get_request(app, "/ckan-admin/showcase_admins", status=302)
 
     def test_auth_logged_in_user_cant_view_showcase_admin_manage_page(
         self, app
@@ -1004,7 +1031,7 @@ class TestShowcaseAuthManageShowcaseAdmins(object):
 
         user = factories.User()
         app.get(
-            "/showcase/new",
+            "/ckan-admin/showcase_admins",
             status=401,
             extra_environ={"REMOTE_USER": str(user["name"])},
         )
@@ -1015,8 +1042,10 @@ class TestShowcaseAuthManageShowcaseAdmins(object):
         """
 
         user = factories.Sysadmin()
-        app.get(
-            "/showcase/new",
+        response = app.get(
+            "/ckan-admin/showcase_admins",
             status=200,
+            follow_redirects=False,
             extra_environ={"REMOTE_USER": str(user["name"])},
         )
+        assert 'name="username"' in response.body

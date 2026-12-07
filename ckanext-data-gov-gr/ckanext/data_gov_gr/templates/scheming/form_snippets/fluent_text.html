@@ -1,6 +1,9 @@
 {% import 'macros/form.html' as form %}
 
 {% if not h.should_hide_azure_translation() %}
+  {# JS του κουμπιού μετάφρασης και του παραθύρου επιβεβαίωσης (αποδίδονται στο τέλος του body). #}
+  {% asset 'data_gov_gr/dataset-view-js' %}
+  {% asset 'data_gov_gr/confirm-modal-js' %}
   <button type="button" class="govgr-translate-button" onclick='translateGreekFieldToEnglish("{{field.field_name}}", "{{ data.id }}")'>
     Μετάφραση <i class="fas fa-language" style="margin-left: 8px;"></i>
   </button>

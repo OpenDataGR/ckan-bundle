@@ -15,7 +15,7 @@ from ckan import authz, model
 from ckanext.showcase import cli
 from ckanext.showcase import utils
 from ckanext.showcase import views
-from ckanext.showcase.logic import auth, action
+from ckanext.showcase.logic import auth, action, moderation
 
 import ckanext.showcase.logic.schema as showcase_schema
 import ckanext.showcase.logic.helpers as showcase_helpers
@@ -86,6 +86,27 @@ class ShowcasePlugin(plugins.SingletonPlugin, lib_plugins.DefaultDatasetForm):
 
     def update_package_schema(self):
         return showcase_schema.showcase_update_schema()
+
+    def validate(self, context, data_dict, schema, action):
+        if action not in ('package_create', 'package_update'):
+            return None
+
+        data, errors = tk.navl_validate(data_dict, schema, context)
+        if errors:
+            return data, errors
+        requested, extras = moderation.approval_fields(data)
+        if action == 'package_update':
+            stored = moderation.stored_showcase(context['package'].id, lock=True)
+            if not auth.can_update_showcase(context, stored, requested):
+                raise tk.NotAuthorized(tk._('Not authorized to edit this Showcase'))
+            status = requested or stored['approval_status']
+        else:
+            status = requested or 'pending'
+            if status != 'pending' and not auth._is_showcase_admin(context):
+                status = 'pending'
+        data['approval_status'] = status
+        data['extras'] = extras + [{'key': 'approval_status', 'value': status}]
+        return data, errors
 
     def show_package_schema(self):
         return showcase_schema.showcase_show_schema()

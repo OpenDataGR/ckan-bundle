@@ -238,8 +238,8 @@ class TestDeleteShowcasePackageAssociation(object):
             showcase_id=showcase_id,
         )
 
-        # One association object created
-        assert model.Session.query(ShowcasePackageAssociation).count() == 1
+        association = {"package_id": package_id, "showcase_id": showcase_id}
+        assert ShowcasePackageAssociation.get(**association) is not None
 
         helpers.call_action(
             "ckanext_showcase_package_association_delete",
@@ -247,6 +247,8 @@ class TestDeleteShowcasePackageAssociation(object):
             package_id=package_id,
             showcase_id=showcase_id,
         )
+
+        assert ShowcasePackageAssociation.get(**association) is None
 
     def test_association_delete_attempt_with_non_existent_association(self):
         """

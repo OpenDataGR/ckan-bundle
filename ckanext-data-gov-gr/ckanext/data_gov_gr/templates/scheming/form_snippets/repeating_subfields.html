@@ -3,6 +3,18 @@
 {% include 'scheming/snippets/subfields_asset.html' %}
 {% import 'macros/form.html' as form %}
 
+{#
+  CSS/JS του παραθύρου επιλογής τοποθεσίας (select-location.html), μόνο όπου
+  υπάρχει το πεδίο. Το CSS αποδίδεται εδώ, μία φορά και έξω από τα panels: πριν
+  από το markup του παραθύρου (ώστε να μην εμφανιστεί χωρίς στυλ) και όχι μέσα
+  σε panel, γιατί η «Αφαίρεση» του panel θα αφαιρούσε και το CSS.
+#}
+{% if field.field_name == 'spatial_coverage' %}
+  {% asset 'data_gov_gr/select-location-css' %}
+  {{ h.render_assets('style') }}
+  {% asset 'data_gov_gr/select-location-js' %}
+{% endif %}
+
 {% macro repeating_panel(index, index1) %}
   <div class="scheming-subfield-group" data-field="{{ field.field_name }}" data-group-index="{{ index }}">
     <div class="panel panel-default">

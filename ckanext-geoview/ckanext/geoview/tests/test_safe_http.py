@@ -50,7 +50,7 @@ def test_resolves_public_targets_once(
 ):
     calls = _install_dns(monkeypatch, address)
 
-    target = safe_http.resolve_and_validate_target(url)
+    target = safe_http.resolve_and_validate_target(url, {("example.test", 8080)})
 
     assert target.hostname == hostname
     assert target.port == port
@@ -478,3 +478,46 @@ def test_transport_does_not_use_environment_proxy(monkeypatch):
 
     assert pool.proxy is None
     pool.close()
+
+
+def test_redirect_port_rejected_before_dns(monkeypatch):
+    calls = _install_dns(monkeypatch, PUBLIC_V4)
+    redirect = FakeResponse(302, "https://second.test:8443/final")
+    with pytest.raises(safe_http.preview.PreviewError) as denied:
+        safe_http.safe_request("GET", "http://first.test/start", timeout=(10, 90),
+                               transport=RecordingTransport([redirect]),
+                               allowed_host_ports={("first.test", 8443)})
+    assert denied.value.status == 409
+    assert [call[0] for call in calls] == ["first.test"]
+    assert redirect.closed
+
+
+def test_exception_still_requires_public_dns(monkeypatch):
+    _install_dns(monkeypatch, "127.0.0.1")
+    with pytest.raises(safe_http.UnsafeProxyUrl, match="blocked"):
+        safe_http.resolve_and_validate_target(
+            "https://example.test:8443", {("example.test", 8443)})
+
+
+def test_second_validated_ip_uses_remaining_budget(monkeypatch):
+    now = [0]
+    monkeypatch.setattr(safe_http.preview.time, "monotonic", lambda: now[0])
+    timeouts = []
+    first = FakePool(error=OSError("unavailable"))
+    second = FakePool(result=FakeRawResponse())
+
+    def pool_for(target, pinned_ip, timeout):
+        timeouts.append(timeout)
+        now[0] += 2
+        return first if pinned_ip == PUBLIC_V4 else second
+
+    transport = safe_http.PinnedHttpTransport()
+    monkeypatch.setattr(transport, "_pool_for", pool_for)
+    _install_dns(monkeypatch, PUBLIC_V4, PUBLIC_V4_SECONDARY)
+    with safe_http.safe_request(
+        "GET", "http://maps.example.test", timeout=(10, 90), transport=transport,
+        deadline=safe_http.preview.Deadline(5)
+    ):
+        pass
+    assert timeouts == [(5, 5), (3, 3)]
+    assert first.closed and second.closed

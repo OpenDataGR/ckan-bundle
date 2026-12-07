@@ -6,6 +6,7 @@ const path = require('path');
 const vm = require('vm');
 
 const publicDirectory = path.resolve(__dirname, '..', 'public');
+const assetsDirectory = path.resolve(__dirname, '..', 'assets', 'javascript');
 const fallbackWarnings = [];
 const sandbox = {
   Promise: Promise,
@@ -17,7 +18,7 @@ const sandbox = {
 };
 vm.createContext(sandbox);
 vm.runInContext(
-  fs.readFileSync(path.join(publicDirectory, 'carto_vector.js'), 'utf8'),
+  fs.readFileSync(path.join(assetsDirectory, 'carto_vector.js'), 'utf8'),
   sandbox
 );
 

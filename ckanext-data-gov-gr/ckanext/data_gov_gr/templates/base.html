@@ -22,7 +22,9 @@
       <link rel="preconnect" href="https://fonts.googleapis.com" />
       <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
       <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" />
-      <link rel="stylesheet" href="/data_gov_gr.css" />
+      {# Webasset (URL με hash)· αποδίδεται εδώ ώστε να κρατήσει την ίδια θέση στη σειρά των CSS. #}
+      {% asset 'data_gov_gr/data_gov_gr-css' %}
+      {{ h.render_assets('style') }}
       <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/5.15.4/css/all.min.css" integrity="sha512-1ycn6IcaQQ40/MKBW2W4Rhis/DbILU74C1vSrLJxCq57o941Ym01SwNsOMqvEBFlcgUa6xLiPY/NS5R+E6ztJQ==" crossorigin="anonymous" referrerpolicy="no-referrer" />
 
     {% endblock %}
@@ -53,51 +55,11 @@
         tooltip.classList.add('d-none');
       }, 2000);
     }
-
-    // Συνάρτηση που φορτώνει δυναμικά τα script
-    function loadScripts(scripts) {
-      scripts.forEach(src => {
-        const script = document.createElement('script');
-        script.src = src;
-        document.body.appendChild(script);
-      });
-    }
-
-         // Συνάρτηση που φορτώνει δυναμικά τα CSS
-        function loadStyles(styles) {
-            styles.forEach(href => {
-              const link = document.createElement('link');
-              link.rel = 'stylesheet';
-              link.href = href;
-              document.head.appendChild(link);
-            });
-          }
-
-        document.addEventListener('DOMContentLoaded', function() {
-
-          // Διαδικασία φόρτωσης των CSS και JS
-          const path = window.location.pathname;
-
-          // Φόρτωση scripts σε σελίδες dataset/package αλλά και σε σελίδες πόρων
-          // (π.χ. edit resource) που μπορεί να μην ακολουθούν ακριβώς το ίδιο URL pattern.
-          if (path.includes('/dataset/') || path.includes('/package/') || path.includes('/resource')) {
-            loadScripts([
-              '/select-location.js',
-              '/resource-rights-from-license.js',
-              '/dataset-view.js',
-              '/ConfirmModal.js'
-            ]);
-
-            loadStyles([
-              '/select-location.css'
-            ]);
-          }
-          else if (path.includes('/organization/')) {
-            loadScripts([]);
-            loadStyles([]);
-          }
-          // Άλλες σελίδες
-      });
-      </script>
+  </script>
+  {#
+    Τα CSS/JS των φορμών (τοποθεσία, μετάφραση, δικαιώματα πόρου) φορτώνονται
+    από τα snippets που τα χρησιμοποιούν (scheming/form_snippets/*,
+    scheming/package/snippets/resource_form.html), όχι σε κάθε σελίδα dataset.
+  #}
 
   {% endblock %}

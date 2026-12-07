@@ -44,11 +44,7 @@ def _log_user_into_ckan(resp):
         user_id = g.user
     set_repoze_user(user_id, resp)
 
-    log.info(u'User {0}<{1}> logged in successfully'.format(g.user_obj.name, g.user_obj.email))
-
 def sso():
-    log.info("SSO Login")
-
     state = secrets.token_urlsafe(32)
     if enable_state_check:
         session["oidc_state"] = state
@@ -70,10 +66,8 @@ def sso():
             state=state if enable_state_check else None
         )
 
-        log.info(f"Auth URL generated with max_age={max_age}, prompt={prompt}")
-
     except Exception as e:
-        log.error("Error getting auth url: {}".format(e))
+        log.error("event=sso_login outcome=failure reason=auth_url_failed")
         return tk.abort(500, "Error getting auth url: {}".format(e))
     return tk.redirect_to(auth_url)
 
@@ -85,7 +79,7 @@ def sso_login():
         original_state = session.pop("oidc_state", None)
 
         if not returned_state or returned_state != original_state:
-            log.error("OIDC state mismatch")
+            log.error("event=sso_login outcome=failure reason=state_mismatch")
             h.flash_error("Σφάλμα OIDC state mismatch στη σύνδεση. Παρακαλώ ξαναπροσπαθήστε.")
             return tk.redirect_to(tk.url_for('user.login'))
     else:
@@ -95,7 +89,6 @@ def sso_login():
     token = client.get_token(data['code'], redirect_uri)
     session['keycloak_id_token'] = token.get('id_token')
     userinfo = client.get_user_info(token)
-    log.info("SSO Login: {}".format(userinfo))
     if userinfo:
         # Επιλέγουμε το username βάσει config
         if use_sub_as_name:
@@ -124,11 +117,11 @@ def sso_login():
             response = tk.redirect_to(tk.url_for('user.me', context))
 
             _log_user_into_ckan(response)
-            log.info("Logged in success")
+            log.info("event=sso_login outcome=success")
             return response
 
         except tk.ValidationError as e:
-            log.error(f"ValidationError during SSO login process: {e}")
+            log.error("event=sso_login outcome=failure reason=validation_failed")
             # Εξάγουμε το πρώτο μήνυμα από το ValidationError
             if hasattr(e, 'error_dict') and e.error_dict:
                 # Παίρνουμε το πρώτο error message από το error_dict
@@ -144,12 +137,13 @@ def sso_login():
             h.flash_error(error_message)
             return tk.redirect_to(tk.url_for('user.login'))
 
-        except Exception as e:
-            log.error(f"Error during SSO login process: {e}")
+        except Exception:
+            log.error("event=sso_login outcome=failure reason=login_failed")
             h.flash_error('Παρουσιάστηκε πρόβλημα κατά τη σύνδεση. Παρακαλώ δοκιμάστε ξανά.')
             return tk.redirect_to(tk.url_for('user.login'))
 
     else:
+        log.warning("event=sso_login outcome=failure reason=missing_userinfo")
         return tk.redirect_to(tk.url_for('user.login'))
 
 def reset_password():
@@ -189,7 +183,6 @@ def force_sso_login():
 def sso_logout():
     """Logout από CKAN + Keycloak (+ cascade στη ΓΓΠΣ μέσω Keycloak)"""
     id_token = session.pop('keycloak_id_token', None)
-    log.info(f"SSO Logout - id_token present: {id_token is not None}")
 
     # Κάνουμε πρώτα το CKAN logout
     original_logout()
@@ -205,9 +198,10 @@ def sso_logout():
             f"?id_token_hint={id_token}"
             f"&post_logout_redirect_uri={post_logout_uri}"
         )
-        log.info(f"SSO Logout - redirect to: {logout_url}")
+        log.info("event=sso_logout outcome=redirect_to_idp")
         return tk.redirect_to(logout_url)
 
+    log.info("event=sso_logout outcome=local_logout")
     return tk.redirect_to('/')
 
 

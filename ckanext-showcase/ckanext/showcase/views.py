@@ -245,8 +245,8 @@ class CreateView(dataset.CreateView):
         }
         return context
 
-    # Override της get μεθόδου από το dataset προκειμένου στην prepare να γίνει αφαίρεση του δικαιώματος όταν πάμε να δημιουργήσουμε showcase
     def get(self, data=None, errors=None, error_summary=None) -> str:
+        utils.check_new_view_auth()
         package_type = "showcase"
         context = self._prepare()
         if data and u'type' in data:
@@ -485,6 +485,10 @@ class EditView(dataset.EditView):
         data_dict['id'] = id
         try:
             pkg = tk.get_action('ckanext_showcase_update')(context, data_dict)
+        except NotAuthorized:
+            return base.abort(403, _('Not authorized to edit this Showcase'))
+        except NotFound:
+            return base.abort(404, _('Showcase not found'))
         except tk.ValidationError as e:
             errors = e.error_dict
             error_summary = e.error_summary
