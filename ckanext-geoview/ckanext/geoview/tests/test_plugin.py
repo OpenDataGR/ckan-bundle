@@ -73,3 +73,16 @@ def test_service_proxy_network_config_is_read_and_capped(monkeypatch):
     assert utils.get_service_proxy_connect_timeout() == 60
     assert utils.get_service_proxy_read_timeout() == 300
     assert utils.get_service_proxy_max_redirects() == 20
+
+
+def test_total_timeout_inherits_installation_until_overridden(monkeypatch):
+    base = "ckanext.geoview.service_proxy.total_timeout"
+    monkeypatch.delitem(utils.toolkit.config, base, raising=False)
+    monkeypatch.delitem(utils.toolkit.config, utils.SERVICE_PROXY_TIMEOUT_OVERRIDE, raising=False)
+    assert utils.get_service_proxy_total_timeout() == 100
+    monkeypatch.setitem(utils.toolkit.config, base, "120")
+    assert utils.get_service_proxy_total_timeout() == "120"
+    monkeypatch.setitem(utils.toolkit.config, utils.SERVICE_PROXY_TIMEOUT_OVERRIDE, "100")
+    assert utils.get_service_proxy_total_timeout() == "100"
+    monkeypatch.setitem(utils.toolkit.config, utils.SERVICE_PROXY_TIMEOUT_OVERRIDE, "ini")
+    assert utils.get_service_proxy_total_timeout() == "120"

@@ -313,7 +313,7 @@ redirects μπορούν να ρυθμιστούν ως εξής::
 
     ckanext.geoview.service_proxy.connect_timeout = 10
     ckanext.geoview.service_proxy.read_timeout = 90
-    ckanext.geoview.service_proxy.total_timeout = 120
+    ckanext.geoview.service_proxy.total_timeout = 100
     ckanext.geoview.service_proxy.allowed_host_ports =
     ckanext.geoview.service_proxy.max_redirects = 10
     ckanext.geoview.service_proxy.max_file_size_mb = 3
@@ -328,6 +328,13 @@ redirect. Επιτρέπει τις θύρες 80 και 443. Πρόσθετες
 ζεύγη στο ``allowed_host_ports``, π.χ. ``maps.example.org:8443``, χωρισμένα με
 κενό. Μη επιτρεπόμενη θύρα επιστρέφει HTTP 409 και κάθε επιτρεπόμενο ζεύγος
 περνά από τον ίδιο έλεγχο δημόσιων IP.
+
+Με ενεργό το ``geo_view``, η επιλογή διαχείρισης
+``ckanext.geoview.service_proxy.total_timeout_override`` δέχεται ``ini``
+(προεπιλογή) ή 15, 25, 30, 45, 60, 100 δευτερόλεπτα. Με ``ini`` ο proxy
+διαβάζει το ``total_timeout`` της εγκατάστασης. Η ρητή επιλογή 100 διατηρεί
+αυτό το όριο ακόμη κι αν αλλάξει η τιμή του ini. Η αλλαγή από το CKAN Admin
+εφαρμόζεται στα επόμενα αιτήματα.
 
 Το ``read_timeout`` είναι ο μέγιστος χρόνος αναμονής μεταξύ διαδοχικών bytes
 και όχι συνολικό χρονικό όριο ολόκληρης της απόκρισης. Κάθε redirect

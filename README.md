@@ -1,5 +1,5 @@
 # Public Export Bundle (manual)
-- Tag: v20261207.180939
-- Built: 2026-12-07T18:09:39Z (UTC)
+- Tag: v20261208.212555
+- Built: 2026-12-08T21:25:55Z (UTC)
 Each subfolder corresponds to a source repository from https://github.com/OpenDataGR .
 See MANIFEST.json for commit SHAs.

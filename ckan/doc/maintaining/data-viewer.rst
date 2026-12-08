@@ -277,7 +277,7 @@ list of exact pairs such as ``maps.example.org:8443``. The default list is
 empty. The resource proxy checks the initial URL and every redirect before
 connecting. A disallowed destination returns HTTP 409.
 
-``ckan.resource_proxy.total_timeout`` defaults to 120 seconds per preview,
+``ckan.resource_proxy.total_timeout`` defaults to 100 seconds per preview,
 including DNS, HEAD, GET, redirects and the complete response body. The
 existing ``ckan.resource_proxy.timeout`` still limits individual network
 operations. On expiry CKAN ends the local fetch process and returns HTTP 504.

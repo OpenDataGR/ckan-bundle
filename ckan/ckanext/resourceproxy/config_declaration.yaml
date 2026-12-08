@@ -36,7 +36,7 @@ groups:
 
   - key: ckan.resource_proxy.total_timeout
     type: int
-    default: 120
+    default: 100
     description: Maximum seconds per preview across DNS, HEAD, GET, redirects and body.
 
   - key: ckan.resource_proxy.allowed_host_ports

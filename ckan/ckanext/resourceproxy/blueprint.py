@@ -41,7 +41,7 @@ def proxy_resource(context: Context, data_dict: DataDict):
                        allowed_host_ports=exceptions, proxy=proxy, max_file_size=max_file_size,
                        chunk_size=config['ckan.resource_proxy.chunk_size'])
         content_type, _encoding, body = preview.run_preview(
-            safe_http.fetch_preview, options, config.get('ckan.resource_proxy.total_timeout', 120))
+            safe_http.fetch_preview, options, config.get('ckan.resource_proxy.total_timeout', 100))
     except (ValueError, TypeError):
         log.error("Invalid resource proxy configuration")
         return abort(503, detail='Invalid resource proxy configuration.')

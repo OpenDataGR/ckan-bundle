@@ -120,8 +120,12 @@ class GeoViewBase(p.SingletonPlugin):
             "service. Values above 300 are capped."
         )
         declare_once(
-            geoview.service_proxy.total_timeout, "120",
+            geoview.service_proxy.total_timeout, str(utils.SERVICE_PROXY_TOTAL_TIMEOUT),
             "Total seconds per upstream preview including DNS, redirects and response body."
+        )
+        declare_once(
+            geoview.service_proxy.total_timeout_override, "ini",
+            "Runtime preview timeout selection. Use 'ini' to follow total_timeout."
         )
         declare_once(
             geoview.service_proxy.allowed_host_ports, "",
@@ -301,12 +305,23 @@ class OLGeoView(GeoViewMixin, GeoViewBase):
         "esri rest",
     ]
 
+    def update_config_schema(self, schema):
+        schema[utils.SERVICE_PROXY_TIMEOUT_OVERRIDE] = [
+            toolkit.get_validator("ignore_missing"),
+            toolkit.get_validator("not_empty"),
+            toolkit.get_validator("unicode_safe"),
+            toolkit.get_validator("one_of")(("ini", *utils.SERVICE_PROXY_TIMEOUT_CHOICES)),
+        ]
+        return schema
+
     # ITemplateHelpers
 
     def get_helpers(self):
         return {
             "get_common_map_config_geoviews": utils.get_common_map_config,
             "get_openlayers_viewer_config": utils.get_openlayers_viewer_config,
+            "geoview_total_timeout": utils.get_service_proxy_total_timeout,
+            "geoview_timeout_options": utils.get_service_proxy_timeout_options,
         }
 
     # IResourceView

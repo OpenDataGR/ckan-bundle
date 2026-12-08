@@ -19,6 +19,9 @@ GEOJSON_MAX_COORDINATES = 400000
 SERVICE_PROXY_MAX_FILE_SIZE_MB = 3
 SERVICE_PROXY_CONNECT_TIMEOUT = 10
 SERVICE_PROXY_READ_TIMEOUT = 90
+SERVICE_PROXY_TOTAL_TIMEOUT = 100
+SERVICE_PROXY_TIMEOUT_OVERRIDE = "ckanext.geoview.service_proxy.total_timeout_override"
+SERVICE_PROXY_TIMEOUT_CHOICES = ("15", "25", "30", "45", "60", "100")
 SERVICE_PROXY_MAX_REDIRECTS = 10
 SERVICE_PROXY_MAX_CONNECT_TIMEOUT = 60
 SERVICE_PROXY_MAX_READ_TIMEOUT = 300
@@ -158,7 +161,7 @@ def proxy_service_url(req, url, source_id=None):
             max_file_size=get_service_proxy_max_file_size(), allowed_host_ports=exceptions,
         )
         content_type, encoding, data = preview.run_preview(
-            safe_http.fetch_preview, options, toolkit.config.get(prefix + "total_timeout", 120))
+            safe_http.fetch_preview, options, get_service_proxy_total_timeout())
     except (ValueError, TypeError):
         log.error("Invalid geoview service proxy configuration")
         return toolkit.abort(503, detail="Invalid geoview service proxy configuration.")
@@ -234,6 +237,20 @@ def get_service_proxy_max_file_size():
         SERVICE_PROXY_MAX_FILE_SIZE_MB,
     )
     return max_file_size_mb * 1024 * 1024
+
+
+def get_service_proxy_total_timeout():
+    override = toolkit.config.get(SERVICE_PROXY_TIMEOUT_OVERRIDE, "ini")
+    if override in (None, "", "ini"):
+        return toolkit.config.get(
+            "ckanext.geoview.service_proxy.total_timeout", SERVICE_PROXY_TOTAL_TIMEOUT
+        )
+    return override
+
+
+def get_service_proxy_timeout_options():
+    inherit = {"value": "ini", "text": toolkit._("Χρήση ρύθμισης εγκατάστασης (ini)")}
+    return [inherit] + [{"value": seconds} for seconds in SERVICE_PROXY_TIMEOUT_CHOICES]
 
 
 def get_service_proxy_connect_timeout():

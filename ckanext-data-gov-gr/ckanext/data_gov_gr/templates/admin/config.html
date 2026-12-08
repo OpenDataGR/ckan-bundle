@@ -204,6 +204,23 @@
             {{ _('Ορίζει πόσα MB μπορεί να ανακτήσει το geoview service proxy για WMS/WFS/WMTS responses όπως GetCapabilities. Δεν επηρεάζει τα upload limits ή τη λήψη των πόρων.') }}
           </p>
 
+          {% if 'geoview_timeout_options' in h %}
+            {% set timeout_key = 'ckanext.geoview.service_proxy.total_timeout_override' %}
+            {{ form.select(
+              timeout_key,
+              id='field-' ~ timeout_key,
+              label=_('Συνολικό χρονικό όριο ανά αίτημα (δευτερόλεπτα)'),
+              options=h.geoview_timeout_options(),
+              selected=data.get(timeout_key) or 'ini',
+              error=errors.get(timeout_key),
+              classes=['control-medium']
+            ) }}
+            <p class="help-block">
+              {{ _('Ενεργό όριο: %(seconds)s s.', seconds=h.geoview_total_timeout()) }}
+              {{ _('Η επιλογή εγκατάστασης ακολουθεί την τιμή του ini. Αν δεν έχει οριστεί τιμή, εφαρμόζονται 100 s.') }}
+            </p>
+          {% endif %}
+
           <hr>
           <h4>{{ _('Χάρτες (CARTO basemaps)') }}</h4>
 

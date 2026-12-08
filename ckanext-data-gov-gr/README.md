@@ -143,6 +143,11 @@ Optional settings:
     # Μπορεί επίσης να αλλάξει από το /ckan-admin/config → Γενικά → Geoview service proxy.
     ckanext.geoview.service_proxy.max_file_size_mb = 3
 
+    # Συνολικό όριο λήψης ανά αίτημα GeoView, σε δευτερόλεπτα.
+    # Στην ίδια ενότητα διαχείρισης επιλέγετε 15, 25, 30, 45, 60 ή 100 s.
+    # Η «Χρήση ρύθμισης εγκατάστασης (ini)» ακολουθεί την παρακάτω τιμή.
+    ckanext.geoview.service_proxy.total_timeout = 100
+
     # Header: preset λογότυπο data.gov.gr.
     # Επιλέγει ποια εικόνα από τον φάκελο /images/data-gov-gr/ εμφανίζεται στο header
     # όταν το ckan.site_logo είναι άδειο (δεν έχει ανέβει custom logo).

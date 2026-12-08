@@ -185,6 +185,10 @@ document.addEventListener('DOMContentLoaded', function() {
     const selectElement = document.getElementById('target-dataset-select');
     const viewButton = document.getElementById('view-dataset-btn');
 
+    if (!selectElement || !viewButton) {
+        return;
+    }
+
     function toggleButton() {
         viewButton.disabled = !selectElement.value;
     }
