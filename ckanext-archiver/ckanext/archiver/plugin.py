@@ -11,6 +11,9 @@ from ckanext.archiver.logic import action, auth
 from ckanext.archiver import helpers
 from ckanext.archiver import lib
 from ckanext.archiver.model import Archival, aggregate_archivals_for_a_dataset
+from ckanext.archiver.resource_evaluation import (
+    DEFAULT_STALE_AFTER_DAYS, STALE_AFTER_DAYS_CONFIG,
+)
 from ckanext.archiver import cli
 from flask import Blueprint
 from ckanext.azurefilestore.uploader import BaseAzureUploader
@@ -33,6 +36,9 @@ class ArchiverPlugin(p.SingletonPlugin, p.toolkit.DefaultDatasetForm):
     p.implements(p.ITemplateHelpers)
     p.implements(p.IPackageController, inherit=True)
     p.implements(p.ITranslation)
+
+    if hasattr(p, 'IConfigDeclaration'):
+        p.implements(p.IConfigDeclaration)
 
     if p.toolkit.check_ckan_version(min_version='2.9.0'):
         p.implements(p.IClick)
@@ -179,6 +185,19 @@ class ArchiverPlugin(p.SingletonPlugin, p.toolkit.DefaultDatasetForm):
         from ckanext.archiver import job_dedup
         log.info('Archiver dedup strategy: %s', job_dedup.get_strategy('archiver'))
         job_dedup.register_session_hooks()
+
+    # IConfigDeclaration
+
+    def declare_config_options(self, declaration, key):
+        declaration.annotate('Archiver')
+        declaration.declare(lib.ARCHIVER_MODE_CONFIG, lib.ARCHIVER_MODE_ARCHIVE).set_description(
+            'Archiver mode: archive or check_only.'
+        )
+        # _config_int handles empty and invalid values with the existing fallback.
+        declaration.declare(STALE_AFTER_DAYS_CONFIG, DEFAULT_STALE_AFTER_DAYS).set_description(
+            'Days before a URL check is considered stale in check_only mode. '
+            'Set to 0 to disable expiration.'
+        )
 
     # IActions
 

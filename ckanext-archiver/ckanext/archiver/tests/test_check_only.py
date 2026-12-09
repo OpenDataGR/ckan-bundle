@@ -20,6 +20,7 @@ import requests
 from urllib3.exceptions import MaxRetryError, SSLError as Urllib3SSLError
 
 from ckan import model
+from ckan.common import config
 from ckan.exceptions import CkanConfigurationException
 from ckan.tests import factories
 from ckan.tests import helpers as test_helpers
@@ -31,7 +32,7 @@ from ckanext.archiver import lib as archiver_lib
 from ckanext.archiver import model as archiver_model
 from ckanext.archiver import tasks
 from ckanext.archiver.model import Archival, Status
-from ckanext.archiver.resource_evaluation import get_url_check_state
+from ckanext.archiver.resource_evaluation import STALE_AFTER_DAYS_CONFIG, get_url_check_state
 
 log = logging.getLogger(__name__)
 
@@ -91,6 +92,29 @@ def _check(resource_id):
 @pytest.mark.ckan_config('ckan.plugins', 'archiver')
 @CHECK_ONLY
 class TestCheckOnlyResults(object):
+
+    def test_package_show_uses_declared_check_options(self, caplog):
+        dataset = factories.Dataset(resources=[
+            {'url': 'https://example.com/new.csv'},
+            {'url': 'https://example.com/old.csv'},
+        ])
+        for resource, age in zip(dataset['resources'], (1, 15)):
+            archival = Archival.create(resource['id'])
+            archival.status_id = Status.by_text('URL checked successfully')
+            archival.is_broken = False
+            archival.updated = datetime.datetime.now() - datetime.timedelta(days=age)
+            model.Session.add(archival)
+        model.Session.commit()
+
+        with caplog.at_level(logging.WARNING, logger='ckan.common'):
+            shown = test_helpers.call_action('package_show', id=dataset['id'])
+
+        assert [res['archiver']['check_state'] for res in shown['resources']] == [
+            'available', 'stale',
+        ]
+        for option in (archiver_lib.ARCHIVER_MODE_CONFIG, STALE_AFTER_DAYS_CONFIG):
+            assert config.is_declared(option)
+            assert 'Option %s is not declared' % option not in caplog.messages
 
     def test_head_ok_saves_header_metadata(self):
         _, res = _resource()
@@ -499,6 +523,16 @@ class TestStatusesAndCheckState(object):
                                    is_broken=False,
                                    updated=datetime.datetime.now() - datetime.timedelta(days=30))
         assert get_url_check_state(archival) == 'stale'
+
+    @pytest.mark.usefixtures('with_plugins')
+    @pytest.mark.ckan_config('ckan.plugins', 'archiver')
+    @pytest.mark.ckan_config(STALE_AFTER_DAYS_CONFIG, '0')
+    @CHECK_ONLY
+    def test_zero_disables_stale_state(self):
+        archival = SimpleNamespace(status_id=Status.by_text('URL checked successfully'),
+                                   is_broken=False,
+                                   updated=datetime.datetime.now() - datetime.timedelta(days=30))
+        assert get_url_check_state(archival) == 'available'
 
 
 @pytest.mark.usefixtures('with_plugins', 'archiver_tables')

@@ -39,7 +39,7 @@ def post_analytics(category, action, name, download=False):
              }
 
     # Overriding ip address requires write access to matomo
-    if toolkit.config.get('ckanext.matomo.token_auth', '') != '':
+    if toolkit.config.get('ckanext.matomo.token_auth', ''):
         visitor_ip = toolkit.request.headers.get('X-Forwarded-For')
         if visitor_ip:
             # X-Forwarded-For might have multiple ip addresses separated by comma

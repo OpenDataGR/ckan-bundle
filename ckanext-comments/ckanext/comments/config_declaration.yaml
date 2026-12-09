@@ -3,3 +3,6 @@ groups:
   - annotation: ckanext-comments
     options:
       - key: ckanext.comments.example_option
+      - key: ckanext.comments.subject.package_getter
+        default: ""
+        description: Dotted path to a function that looks up the dataset for a comment thread. An empty value uses model.Package.get.

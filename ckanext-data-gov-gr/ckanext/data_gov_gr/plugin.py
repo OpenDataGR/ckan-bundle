@@ -564,6 +564,38 @@ class DataGovGrPlugin(plugins.SingletonPlugin):
         declaration.declare(home.reuse_stats.view_all_url, "").set_description(
             "Custom URL for the home reuse stats 'View Statistics' button."
         )
+        reuse_stats = home.reuse_stats
+        declaration.declare(reuse_stats.redis.key, "").set_description(
+            "Redis key for home reuse statistics. By default the key includes the CKAN site ID and language."
+        )
+        # Keep INI values as strings so the helper can handle '0' and invalid intervals.
+        declaration.declare(reuse_stats.redis.refresh_after_seconds, "21600").set_description(
+            "Age in seconds at which a cached result can trigger a background refresh. Set to 0 to disable refresh."
+        )
+        declaration.declare(reuse_stats.redis.max_stale_seconds, "1209600").set_description(
+            "Maximum age in seconds for a cached result. Set to 0 to keep the result without expiration."
+        )
+        declaration.declare(reuse_stats.matomo.period, "range").set_description(
+            "Matomo reporting period for visit and download totals. The start date takes precedence."
+        )
+        declaration.declare(reuse_stats.matomo.date, "").set_description(
+            "Shared Matomo date for visit and download totals when no metric-specific date is set."
+        )
+        declaration.declare(reuse_stats.matomo.visits_date, "").set_description(
+            "Matomo date for visit totals. Overrides the shared date and is superseded by the start date."
+        )
+        declaration.declare(reuse_stats.matomo.downloads_date, "").set_description(
+            "Matomo date for download totals. Overrides the shared date and is superseded by the start date."
+        )
+        declaration.declare(reuse_stats.matomo.start_date, "2025-02-01").set_description(
+            "Start of the Matomo reporting range for both totals. The range ends today."
+        )
+        declaration.declare(reuse_stats.spark.period, "month").set_description(
+            "Matomo reporting period for the home reuse trend charts."
+        )
+        declaration.declare(reuse_stats.spark.date, "last12").set_description(
+            "Matomo date range for the home reuse trend charts."
+        )
         declaration.declare(home.registries.enabled, "yes").set_description(
             "Show links to registries on the home page."
         )

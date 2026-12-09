@@ -33,6 +33,9 @@ class MatomoPlugin(MixinPlugin, plugins.SingletonPlugin, DefaultTranslation):
     plugins.implements(plugins.IActions)
     plugins.implements(plugins.ITranslation)
 
+    if hasattr(plugins, 'IConfigDeclaration'):
+        plugins.implements(plugins.IConfigDeclaration)
+
     if toolkit.check_ckan_version(min_version="2.9"):
         plugins.implements(plugins.IClick)
 
@@ -43,6 +46,16 @@ class MatomoPlugin(MixinPlugin, plugins.SingletonPlugin, DefaultTranslation):
         toolkit.add_public_directory(config_, '../public')
         toolkit.add_resource('../fanstatic', 'matomo')
         toolkit.add_resource('../public/javascript/', 'ckanext-matomo_js')
+
+    # IConfigDeclaration
+
+    def declare_config_options(self, declaration, key):
+        declaration.annotate('Matomo')
+        matomo = key.ckanext.matomo
+        declaration.declare(matomo.domain).set_description('Base URL of the Matomo instance.')
+        declaration.declare(matomo.api_domain).set_description('Optional URL for the Matomo reporting API.')
+        declaration.declare(matomo.site_id).set_description('Matomo site ID for this CKAN site.')
+        declaration.declare(matomo.token_auth).set_description('Authentication token for the Matomo API.')
 
     # IConfigurable
 

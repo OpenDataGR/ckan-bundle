@@ -23,7 +23,9 @@ class TestThread:
         Comment()
         assert thread.comments().count() == 2
 
-    def test_get_subject(self, Thread):
+    @pytest.mark.usefixtures("with_plugins")
+    @pytest.mark.ckan_config("ckan.plugins", "comments")
+    def test_get_subject(self, caplog):
         dataset = factories.Dataset()
         th = c_model.Thread(subject_type="taxes")
 
@@ -35,6 +37,7 @@ class TestThread:
 
         th.subject_id = dataset["id"]
         assert th.get_subject().name == dataset["name"]
+        assert "Option ckanext.comments.subject.package_getter is not declared" not in caplog.messages
 
     def test_for_subject(self):
         dataset = factories.Dataset()

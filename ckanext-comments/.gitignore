@@ -41,3 +41,8 @@ coverage.xml
 # Sphinx documentation
 docs/_build/
 .mypy_cache/
+
+# Ignore IDE files
+*.iml
+modules.xml
+profiles_settings.xml

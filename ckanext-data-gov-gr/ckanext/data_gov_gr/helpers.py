@@ -2769,16 +2769,16 @@ def get_home_reuse_stats() -> dict:
     except Exception:
         redis_max_stale_seconds = 60 * 60 * 24 * 14
 
-    matomo_domain = (toolkit.config.get('ckanext.matomo.domain') or '').strip().rstrip('/')
-    matomo_api_url = (toolkit.config.get('ckanext.matomo.api_domain') or '').strip()
+    matomo_domain = (toolkit.config.get('ckanext.matomo.domain', None) or '').strip().rstrip('/')
+    matomo_api_url = (toolkit.config.get('ckanext.matomo.api_domain', None) or '').strip()
     if not matomo_api_url and matomo_domain:
         # Συνήθως το Matomo API σερβίρεται μέσω `/index.php`.
         # Το tracking script χρησιμοποιεί base domain, αλλά για API κλήσεις
         # στο CKAN θέλουμε `/index.php` ώστε να παίρνουμε JSON.
         matomo_api_url = f'{matomo_domain}/index.php'
     matomo_api_url = matomo_api_url.rstrip('/')
-    matomo_site_id = (toolkit.config.get('ckanext.matomo.site_id') or '').strip()
-    matomo_token = (toolkit.config.get('ckanext.matomo.token_auth') or '').strip()
+    matomo_site_id = (toolkit.config.get('ckanext.matomo.site_id', None) or '').strip()
+    matomo_token = (toolkit.config.get('ckanext.matomo.token_auth', None) or '').strip()
     matomo_enabled = bool(matomo_api_url and matomo_site_id and matomo_token)
 
     matomo_period = (toolkit.config.get('ckanext.data_gov_gr.home.reuse_stats.matomo.period') or 'range').strip()

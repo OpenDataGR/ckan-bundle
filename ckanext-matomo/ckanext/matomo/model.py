@@ -230,11 +230,12 @@ class PackageStats(Base):
 
     @classmethod
     def get_visit_count_for_dataset(cls, package_id: str, start_date: datetime, end_date: datetime) -> int:
-        # Returns a list of visits within the given date range.
-        visits = model.Session.query(cls).filter(cls.package_id == package_id).filter(cls.visit_date >= start_date).filter(
-            cls.visit_date <= end_date).all()
+        # Το άθροισμα των επισκέψεων στο διάστημα γίνεται στη βάση, χωρίς να φορτώνονται
+        # οι ημερήσιες γραμμές. Οι NULL τιμές αγνοούνται, όπως και πριν.
+        total_visits = model.Session.query(func.sum(cls.visits)).filter(cls.package_id == package_id).filter(
+            cls.visit_date >= start_date).filter(cls.visit_date <= end_date).scalar()
 
-        return sum(filter(None, [visit.__dict__.get('visits', 0) for visit in visits]))
+        return total_visits or 0
 
     @classmethod
     def get_top(cls, limit=20, start_date=None, end_date=None, dataset_type='dataset') -> Visits:
@@ -281,14 +282,30 @@ class PackageStats(Base):
 
     @classmethod
     def get_all_visits(cls, dataset_id) -> Visits:
-        visits_dict: Visits = PackageStats.get_last_visits_by_id(
-            dataset_id, time='year')
+        # Τα ημερήσια στατιστικά του τελευταίου έτους διαβάζονται απευθείας (ημερομηνία,
+        # επισκέψεις, λήψεις). Δεν περνούν από το get_last_visits_by_id, γιατί εκείνο, μέσω
+        # του as_dict, κάνει ένα query στο package για κάθε ημέρα, για ένα όνομα που εδώ
+        # δεν χρειάζεται. Έτσι αυτή η συνάρτηση κάνει 2 queries αντί για έως ~370.
+        total_visits, total_downloads = model.Session.query(
+            func.sum(cls.visits), func.sum(cls.downloads)).filter(
+            cls.package_id == dataset_id).one()
+
+        # Όπως και πριν, χωρίς κανένα σύνολο επισκέψεων δεν μετρά καμία ημέρα.
+        daily_rows = []
+        if total_visits is not None:
+            beginning_of_period, end_of_period = last_calendar_period('year')
+            daily_rows = model.Session.query(cls.visit_date, cls.visits, cls.downloads).filter(
+                cls.package_id == dataset_id).filter(
+                cls.visit_date >= beginning_of_period).filter(cls.visit_date <= end_of_period).all()
+
+        # Κρατιέται μόνο η ημέρα της ημερομηνίας, όπως και πριν. Οι NULL επισκέψεις και
+        # λήψεις μετρούν ως 0.
+        dated_visits: List[tuple] = [
+            (datetime(visit_date.year, visit_date.month, visit_date.day), visits or 0, downloads or 0)
+            for visit_date, visits, downloads in daily_rows
+        ]
 
         visit_list: List[Dict[str, int]] = []
-        visits: List[VisitsByPackage] = visits_dict.get('packages', [])
-
-        print(f"Total visits fetched: {len(visits)}")
-
         current_end_of_week: datetime = get_end_of_week(datetime.now())
         start_date: datetime = get_beginning_of_next_week(
             current_end_of_week.replace(hour=0, minute=0, second=0, microsecond=0)
@@ -300,31 +317,17 @@ class PackageStats(Base):
             weekly_download_count = 0
             weekly_visit_count = 0
 
-            print(f"\nChecking week: {current_start_of_week.date()} - {current_end_of_week.date()}")
-
-            for visit in visits:
-                raw_date = visit.get('visit_date', '')
-                print(f"Raw visit_date string: {raw_date}")
-
-                try:
-                    visit_date: datetime = datetime.strptime(raw_date, "%d-%m-%Y")
-                except ValueError:
-                    print("INVALID date format!", raw_date)
-                    continue
-
-                print(f"Parsed visit_date: {visit_date.date()}")
-
+            for visit_date, visits, downloads in dated_visits:
                 if not (current_start_of_week <= visit_date <= current_end_of_week):
-                    print(f"Skipping visit_date {visit_date.date()} not in week range")
                     continue
 
-                weekly_download_count += visit.get('downloads', 0)
-                weekly_visit_count += visit.get('visits', 0)
+                weekly_download_count += downloads
+                weekly_visit_count += visits
 
-            print(f"Week summary -> Visits: {weekly_visit_count}, Downloads: {weekly_download_count}")
-
+            # Έτος και εβδομάδα κατά ISO, ώστε να ταιριάζουν μεταξύ τους (π.χ. η εβδομάδα
+            # που τελειώνει 3/1/2027 είναι η 53η του 2026 και όχι του 2027).
             visit_list.append({
-                'year': current_end_of_week.year,
+                'year': current_end_of_week.isocalendar()[0],
                 'week': current_end_of_week.isocalendar()[1],
                 'visits': weekly_visit_count,
                 'downloads': weekly_download_count
@@ -336,8 +339,8 @@ class PackageStats(Base):
 
         results: Visits = {
             "visits": visit_list,
-            "total_visits": visits_dict.get('total_visits', 0),
-            "total_downloads": visits_dict.get('total_downloads', 0)
+            "total_visits": total_visits or 0,
+            "total_downloads": total_downloads or 0
         }
         return results
 
@@ -514,13 +517,14 @@ class ResourceStats(Base):
                                                          func.sum(cls.downloads).label('downloads'))
                                       .filter(cls.resource_id == resource_id).first())
 
-        visits = [{'year': (start_date + timedelta(weeks=x)).year,
+        # Έτος και εβδομάδα κατά ISO, και στη λίστα και στην αντιστοίχιση με τη βάση.
+        visits = [{'year': (start_date + timedelta(weeks=x)).isocalendar()[0],
                    'week': (start_date + timedelta(weeks=x)).isocalendar()[1],
                    'downloads': 0} for x in range(0,52)]
 
         for date in visits:
             for week_visits in weekly_visits:
-                if date['year'] == week_visits.weekly.year and date['week'] == week_visits.weekly.isocalendar()[1]:
+                if date['year'] == week_visits.weekly.isocalendar()[0] and date['week'] == week_visits.weekly.isocalendar()[1]:
                     date['downloads'] = week_visits.weekly_downloads
 
         results = {'visits': visits,
@@ -666,12 +670,11 @@ class ResourceStats(Base):
                 "%d-%m-%Y") if res.visit_date else ''
             return result
 
+        # Οι ιδιωτικοί και οι διαγραμμένοι πόροι παραλείπονται χωρίς μήνυμα.
         except NotAuthorized:
-            print('No access to private resource "{}", skipping...'.format(res.resource_id))
             return None
 
         except ObjectNotFound:
-            print('Resource "{}" not found, skipping...'.format(res.resource_id))
             return None
 
     @classmethod
@@ -696,13 +699,14 @@ class ResourceStats(Base):
 
     @classmethod
     def get_download_count_for_dataset(cls, package_id: str, start_date: datetime, end_date: datetime) -> int:
-        # Returns a list of visits between the dates
+        # Το άθροισμα των λήψεων όλων των πόρων του dataset γίνεται στη βάση, χωρίς να
+        # φορτώνονται οι ημερήσιες γραμμές κάθε πόρου. Οι NULL τιμές αγνοούνται, όπως και πριν.
         subquery = model.Session.query(model.Resource.id).filter(
             model.Resource.package_id == package_id).subquery()
-        visits = model.Session.query(cls).filter(cls.resource_id.in_(subquery)).filter(cls.visit_date >= start_date).filter(
-            cls.visit_date <= end_date).all()
+        total_downloads = model.Session.query(func.sum(cls.downloads)).filter(cls.resource_id.in_(subquery)).filter(
+            cls.visit_date >= start_date).filter(cls.visit_date <= end_date).scalar()
 
-        return sum(filter(None, [visit.__dict__.get('downloads', 0) for visit in visits]))
+        return total_downloads or 0
 
     @classmethod
     def get_all_visits(cls, id) -> Visits:
@@ -733,7 +737,8 @@ class ResourceStats(Base):
                 if visit.get('visits', 0) is not None:
                     weekly_visit_count += visit.get('visits', 0)
 
-            visit_list.append({'year': current_end_of_week.year, 'week': current_end_of_week.isocalendar()[1],
+            # Έτος και εβδομάδα κατά ISO, ώστε να ταιριάζουν μεταξύ τους.
+            visit_list.append({'year': current_end_of_week.isocalendar()[0], 'week': current_end_of_week.isocalendar()[1],
                                'visits': weekly_visit_count, 'downloads': weekly_download_count})
             current_end_of_week = current_end_of_week - timedelta(weeks=1)
 

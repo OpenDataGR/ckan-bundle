@@ -45,8 +45,9 @@ class TestEndpoints():
         )
 
         url = url_for('dcat.read_dataset', _id=dataset['name'], _format='rdf')
+        assert url == f"/dataset/{dataset['name']}.rdf"
 
-        response = app.get(url)
+        response = app.get(url, status=200, follow_redirects=False)
 
         assert response.headers['Content-Type'] == 'application/rdf+xml'
 
@@ -649,6 +650,21 @@ class TestCroissant():
     reason="ckanext-dataset-series requires CKAN>=2.10"
 )
 class TestDatasetSeries:
+    def test_dataset_series_rdf(self, app):
+        series = factories.Dataset(
+            type="dataset_series",
+            series_order_field="metadata_created",
+            series_order_type="date",
+        )
+        url = url_for("dcat.read_dataset_series", _id=series["name"], _format="rdf")
+        assert url == f"/dataset_series/{series['name']}.rdf"
+
+        response = app.get(url, status=200, follow_redirects=False)
+
+        assert response.headers["Content-Type"] == "application/rdf+xml"
+        graph = Graph().parse(data=response.data, format="xml")
+        assert (URIRef(dataset_uri(series)), RDF.type, DCAT.DatasetSeries) in graph
+
     def test_dataset_series_ttl(self, app):
 
         dataset_series = factories.Dataset(

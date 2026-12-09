@@ -19,6 +19,25 @@ def _spatial_extent(pkg):
     return json.loads(value) if value else None
 
 
+@pytest.mark.ckan_config("ckan.plugins", "data_gov_gr")
+@pytest.mark.ckan_config("ckanext.data_gov_gr.home.reuse_stats.redis.enabled", False)
+@pytest.mark.usefixtures("with_plugins")
+def test_home_reuse_stats_without_matomo(monkeypatch, caplog):
+    for name in ("domain", "api_domain", "site_id", "token_auth"):
+        monkeypatch.delitem(helpers.toolkit.config, "ckanext.matomo." + name, raising=False)
+    monkeypatch.setattr(helpers, "lang", lambda: "el")
+    monkeypatch.setattr(helpers, "_home_reuse_compute_apps_total", lambda: 3)
+    monkeypatch.setattr(helpers, "_home_reuse_compute_apps_spark", lambda: None)
+
+    stats = helpers.get_home_reuse_stats()
+
+    assert stats["apps_total"] == 3
+    assert stats["visitors_total"] is None
+    assert stats["downloads_total"] is None
+    assert not any("Option ckanext.matomo." in message for message in caplog.messages)
+    assert not any("Option ckanext.data_gov_gr.home.reuse_stats." in message for message in caplog.messages)
+
+
 @pytest.mark.parametrize("config_value", [None, "false"])
 def test_new_activities_skips_original_helper_when_disabled(
     monkeypatch, config_value
