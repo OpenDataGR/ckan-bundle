@@ -22,6 +22,29 @@ class CloudStoragePlugin(MixinPlugin, plugins.SingletonPlugin):
     plugins.implements(plugins.IAuthFunctions)
     plugins.implements(plugins.IResourceController, inherit=True)
 
+    if hasattr(plugins, "IConfigDeclaration"):
+        plugins.implements(plugins.IConfigDeclaration)
+
+    # IConfigDeclaration
+
+    def declare_config_options(self, declaration, key):
+        # Χωρίς default: το configure απαιτεί να έχουν οριστεί στο ini.
+        declaration.annotate("Cloud storage")
+        cloudstorage = key.ckanext.cloudstorage
+        declaration.declare(cloudstorage.driver).set_description(
+            "Apache Libcloud storage driver name."
+        )
+        declaration.declare(cloudstorage.driver_options).set_description(
+            "Options passed to the Libcloud storage driver."
+        )
+        declaration.declare(cloudstorage.container_name).set_description(
+            "Storage container that holds the uploaded files."
+        )
+        # Χωρίς default: ο helper max_upload_size επιστρέφει None όταν δεν ορίζεται.
+        declaration.declare(cloudstorage.max_upload_size_gb).set_description(
+            "Maximum upload size in GB shown on the resource forms."
+        )
+
     # IConfigurer
 
     def update_config(self, config):

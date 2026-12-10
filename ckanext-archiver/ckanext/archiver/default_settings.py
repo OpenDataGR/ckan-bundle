@@ -1,7 +1,9 @@
 from ckan.plugins.toolkit import config
 
 # directory to save downloaded files to
-ARCHIVE_DIR = config.get('ckanext-archiver.archive_dir', '/tmp/archive')
+# Με «or»: το κλειδί είναι δηλωμένο χωρίς default, οπότε όταν λείπει από το
+# ini υπάρχει στο config ως None και το default του get δεν θα εφαρμοζόταν.
+ARCHIVE_DIR = config.get('ckanext-archiver.archive_dir', None) or '/tmp/archive'
 BLOB_ARCHIVE_DIR = config.get('ckanext-archiver.blob_archive_dir', 'cached')
 
 # Max content-length of archived files, larger files will be ignored

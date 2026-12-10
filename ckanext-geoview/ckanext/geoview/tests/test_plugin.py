@@ -1,3 +1,9 @@
+import logging
+
+import pytest
+
+from ckan import plugins
+
 from ckanext.geoview import plugin
 from ckanext.geoview import utils
 
@@ -86,3 +92,42 @@ def test_total_timeout_inherits_installation_until_overridden(monkeypatch):
     assert utils.get_service_proxy_total_timeout() == "100"
     monkeypatch.setitem(utils.toolkit.config, utils.SERVICE_PROXY_TIMEOUT_OVERRIDE, "ini")
     assert utils.get_service_proxy_total_timeout() == "120"
+
+
+@pytest.mark.skipif(not hasattr(plugins, "IConfigDeclaration"), reason="CKAN lacks config declarations")
+@pytest.mark.usefixtures("with_plugins")
+@pytest.mark.ckan_config("ckan.plugins", "geojson_view")
+@pytest.mark.ckan_config("ckanext.geoview.geojson.max_file_size", "1048576")
+@pytest.mark.ckan_config("ckanext.geoview.geojson.max_features", "100")
+@pytest.mark.ckan_config("ckanext.geoview.geojson.max_coordinates", "5000")
+@pytest.mark.ckan_config("ckanext.geoview.gapi_key", "test-gapi-key")
+def test_geojson_config_declarations(caplog):
+    with caplog.at_level(logging.WARNING, logger="ckan.common"):
+        assert utils.get_max_file_size() == 1048576
+        assert utils.get_max_features() == 100
+        assert utils.get_max_coordinates() == 5000
+        assert utils.toolkit.config.get("ckanext.geoview.gapi_key") == "test-gapi-key"
+    for option in (
+        "ckanext.geoview.geojson.max_file_size",
+        "ckanext.geoview.geojson.max_features",
+        "ckanext.geoview.geojson.max_coordinates",
+        "ckanext.geoview.gapi_key",
+    ):
+        assert utils.toolkit.config.is_declared(option)
+        assert "Option %s is not declared" % option not in caplog.messages
+
+
+@pytest.mark.ckan_config(
+    "ckanext.spatial.common_map.test.url", "https://tiles.example.test/{z}/{x}/{y}.png"
+)
+def test_basemap_service_reads_dynamic_url_without_warning(app, monkeypatch, caplog):
+    """Το κλειδί του basemap είναι δυναμικό (ανά map_id) και δεν δηλώνεται·
+    η ανάγνωσή του δεν πρέπει να γράφει «Option … is not declared»."""
+    from ckanext.geoview import views
+
+    # Χωρίς πραγματικό αίτημα προς τον server των tiles.
+    monkeypatch.setattr(views.utils, "proxy_service_url", lambda req, url, map_id: url)
+    with app.flask_app.test_request_context("/basemap_service/test"):
+        with caplog.at_level(logging.WARNING, logger="ckan.common"):
+            assert views.proxy_service_url("test") == "https://tiles.example.test/{z}/{x}/{y}.png"
+    assert not [m for m in caplog.messages if "is not declared" in m]

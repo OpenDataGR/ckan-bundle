@@ -5,10 +5,6 @@ import ckanext.report.logic.action.get as action_get
 import ckanext.report.logic.action.update as action_update
 import ckanext.report.logic.auth.get as auth_get
 import ckanext.report.logic.auth.update as auth_update
-from ckan.common import config_declaration
-
-# Δήλωση της ρύθμισης ckanext-report.notes.dataset
-config_declaration.declare('ckanext-report.notes.dataset', default='')
 
 try:
     toolkit.requires_ckan_version("2.9")
@@ -24,6 +20,21 @@ class ReportPlugin(MixinPlugin, p.SingletonPlugin):
     p.implements(p.IActions, inherit=True)
     p.implements(p.IAuthFunctions, inherit=True)
     p.implements(p.ITranslation)
+
+    if hasattr(p, 'IConfigDeclaration'):
+        p.implements(p.IConfigDeclaration)
+
+    # IConfigDeclaration
+
+    def declare_config_options(self, declaration, key):
+        # Εδώ και όχι στο επίπεδο του module: εκεί η δήλωση γινόταν πριν από
+        # το config_declaration.setup(), που τη σβήνει, και γέμιζε πρόωρα το
+        # declaration (ψευδείς προειδοποιήσεις σε xloader/dcat κατά το import).
+        declaration.annotate('Report')
+        declaration.declare('ckanext-report.notes.dataset', '').set_description(
+            'Python expression evaluated per dataset (with pkg and asbool) for the '
+            '"Notes" column of the reports. Empty disables it.'
+        )
 
     # IConfigurer
 

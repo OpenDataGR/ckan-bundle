@@ -173,6 +173,32 @@ class GeoViewBase(p.SingletonPlugin):
             "Space- or comma-separated host allowlist for browser console "
             "logging of failed WMS tile/image loads."
         )
+        # Χωρίς default: το _get_positive_int_config έχει δικές του προεπιλογές,
+        # και η σελίδα ρυθμίσεων (data-gov-gr) δείχνει κενό πεδίο όταν δεν ορίζονται.
+        geojson = geoview.geojson
+        declare_once(
+            geojson.max_file_size,
+            None,
+            "Maximum GeoJSON file size in bytes for the GeoJSON view. "
+            "Default: 26214400 (25 MB)."
+        )
+        declare_once(
+            geojson.max_features,
+            None,
+            "Maximum number of features rendered by the GeoJSON view. "
+            "Default: 500."
+        )
+        declare_once(
+            geojson.max_coordinates,
+            None,
+            "Maximum number of coordinates rendered by the GeoJSON view. "
+            "Default: 400000."
+        )
+        declare_once(
+            geoview.gapi_key,
+            None,
+            "Google Maps API key passed to the OpenLayers viewer."
+        )
 
 
 class OLGeoView(GeoViewMixin, GeoViewBase):

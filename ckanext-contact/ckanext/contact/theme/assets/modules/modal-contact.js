@@ -84,7 +84,6 @@ ckan.module('modal-contact', function ($, _) {
                 self.modal.find('textarea[name="content"]').val(self.options.dataContent);
             }
           // add a close button to the modal header
-          console.log(self.options.packageId )
           self.modal
             .find('.modal-header :header');
           self.modal.find('form').append('<input type="hidden" name="package_id" value="' + self.options.packageId + '">');

@@ -255,6 +255,8 @@ def send_grouped_email(
         attachments = []
 
     mail_from = config.get('smtp.mail_from')
+    if not mail_from and _graph_mail_enabled():
+        mail_from = config.get('ckanext.graph_mail.sender_user')
     reply_to = config.get('smtp.reply_to')
 
     msg = EmailMessage()
@@ -304,6 +306,22 @@ def send_grouped_email(
         msg.add_attachment(
             _file.read(), filename=name, maintype=main_type, subtype=sub_type
         )
+
+    if _graph_mail_enabled():
+        try:
+            _send_grouped_email_graph(msg)
+            log.info(
+                'Sent grouped email to %s using Microsoft Graph',
+                ', '.join(envelope_recipients),
+            )
+            return
+        except mailer.MailerException:
+            if not _graph_mail_fallback_to_smtp():
+                raise
+            log.warning(
+                'Microsoft Graph grouped email failed; falling back to SMTP',
+                exc_info=True,
+            )
 
     smtp_server = config.get('smtp.server')
     smtp_starttls = config.get('smtp.starttls')
@@ -356,6 +374,26 @@ def send_grouped_email(
         raise mailer.MailerException(error_message)
     finally:
         smtp_connection.quit()
+
+
+def _graph_mail_enabled():
+    return asbool(config.get('ckanext.graph_mail.enabled', False))
+
+
+def _graph_mail_fallback_to_smtp():
+    return asbool(config.get('ckanext.graph_mail.fallback_to_smtp', False))
+
+
+def _send_grouped_email_graph(msg):
+    try:
+        from ckanext.graphmail.sender import send_email_message
+    except ImportError as e:
+        raise mailer.MailerException(
+            'Microsoft Graph mail is enabled but ckanext-graphmail '
+            'could not be imported'
+        ) from e
+
+    send_email_message(msg)
 
 
 def _pop_grouped_recipient_fields(mail_dict):
@@ -550,6 +588,12 @@ def submit():
                 **mail_dict,
             )
         except (mailer.MailerException, socket.error):
+            log.exception(
+                'Contact email send failed. graph_mail_enabled=%s '
+                'graph_mail_fallback_to_smtp=%s',
+                _graph_mail_enabled(),
+                _graph_mail_fallback_to_smtp(),
+            )
             email_success = False
 
     return {

@@ -1485,7 +1485,7 @@ class DataGovGrPlugin(plugins.SingletonPlugin):
 
             language = DataGovGrPlugin.get_language_from_url_or_default()
 
-            url = "http://api.geonames.org/searchJSON"
+            url = "https://secure.geonames.org/searchJSON"
             # Ορίζουμε σαν timeout για να απαντήσει ο GeoNames Server
             REQUEST_TIMEOUT = (5, 10)  # seconds
 
@@ -1503,18 +1503,22 @@ class DataGovGrPlugin(plugins.SingletonPlugin):
             # Exception για τις κλήσεις που είναι της μορφής (4xx or 5xx)
             response.raise_for_status()
             return response.json()
-        except requests.exceptions.Timeout as e:
+        except requests.exceptions.Timeout:
             # Exception για τις κλήσεις που αργεί ο server να απαντήσει
-            raise toolkit.ValidationError(f'GeoNames API request timed out: {str(e)}')
+            log.warning('GeoNames search API request timed out')
+            raise toolkit.ValidationError('GeoNames API request timed out.')
         except requests.exceptions.RequestException as e:
-            # Exception για client side σφάλματα
-            raise toolkit.ValidationError(f'Error communicating with GeoNames API: {str(e)}')
+            # Exception για client/network σφάλματα (χωρίς έκθεση του URL/username)
+            status_code = getattr(getattr(e, 'response', None), 'status_code', None)
+            log.warning('Error communicating with GeoNames search API (status=%s)', status_code)
+            raise toolkit.ValidationError('Error communicating with GeoNames API.')
         except toolkit.ValidationError:
-            # ΓΙα validation σφάλματα
+            # Για validation σφάλματα
             raise
-        except Exception as e:
+        except Exception:
             # Για οποιοδήποτε άλλο σφάλμα
-            raise toolkit.ValidationError(f'Unexpected error during GeoNames search: {str(e)}')
+            log.exception('Unexpected error during GeoNames search')
+            raise toolkit.ValidationError('Unexpected error during GeoNames search.')
 
     ''' Κλήση για ανάκτηση αναλυτικών στοιχείων τοποθεσίας GeoNames '''
     @staticmethod
@@ -1523,6 +1527,8 @@ class DataGovGrPlugin(plugins.SingletonPlugin):
         geoname_id = str(geoname_id_raw).strip() if geoname_id_raw is not None else ''
         if not geoname_id:
             raise toolkit.ValidationError('Missing required parameter: geonameId')
+        if not geoname_id.isdigit():
+            raise toolkit.ValidationError('Invalid parameter: geonameId')
 
         try:
             username = DataGovGrPlugin.raise_error_if_username_not_set()
@@ -1530,7 +1536,7 @@ class DataGovGrPlugin(plugins.SingletonPlugin):
             request_timeout = (5, 10)  # seconds
 
             response = requests.get(
-                "http://api.geonames.org/getJSON",
+                "https://secure.geonames.org/getJSON",
                 params={
                     "geonameId": geoname_id,
                     "username": username,
@@ -1550,14 +1556,18 @@ class DataGovGrPlugin(plugins.SingletonPlugin):
                 "bbox_raw": raw_bbox if isinstance(raw_bbox, dict) else None,
                 "bbox": bbox_geojson,
             }
-        except requests.exceptions.Timeout as e:
-            raise toolkit.ValidationError(f'GeoNames API request timed out: {str(e)}')
+        except requests.exceptions.Timeout:
+            log.warning('GeoNames get API request timed out')
+            raise toolkit.ValidationError('GeoNames API request timed out.')
         except requests.exceptions.RequestException as e:
-            raise toolkit.ValidationError(f'Error communicating with GeoNames API: {str(e)}')
+            status_code = getattr(getattr(e, 'response', None), 'status_code', None)
+            log.warning('Error communicating with GeoNames get API (status=%s)', status_code)
+            raise toolkit.ValidationError('Error communicating with GeoNames API.')
         except toolkit.ValidationError:
             raise
-        except Exception as e:
-            raise toolkit.ValidationError(f'Unexpected error during GeoNames get details: {str(e)}')
+        except Exception:
+            log.exception('Unexpected error during GeoNames get details')
+            raise toolkit.ValidationError('Unexpected error during GeoNames get details.')
 
     ''' Ανάκτηση της γλώσσας από το URL αν υπάρχει '''
     @staticmethod

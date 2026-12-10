@@ -89,6 +89,36 @@ class QAPlugin(MixinPlugin, p.SingletonPlugin, toolkit.DefaultDatasetForm):
     p.implements(p.IPluginObserver)
     p.implements(p.ITranslation)
 
+    if hasattr(p, 'IConfigDeclaration'):
+        p.implements(p.IConfigDeclaration)
+
+    # IConfigDeclaration
+
+    def declare_config_options(self, declaration, key):
+        # Χωρίς default: ο κώδικας έχει δικές του προεπιλογές (archival, redis)
+        # και ελέγχει τις τιμές κατά την εκκίνηση.
+        from ckanext.archiver import job_dedup
+        declaration.annotate('QA')
+        declaration.declare(qa_lib.OPENNESS_MODE_CONFIG).set_description(
+            'How openness is scored: archival (default) or metadata_only.'
+        )
+        declaration.declare(job_dedup.strategy_config_key('qa')).set_description(
+            'QA job deduplication strategy: redis (default) or none.'
+        )
+        declaration.declare(key.ckanext.qa.qsv_bin).set_description(
+            'Path to the qsv binary used to sniff tabular formats.'
+        )
+        declaration.declare(key.ckanext.qa.queue.priority).set_description(
+            'Real name of the logical "priority" queue for QA jobs. Default: priority.'
+        )
+        declaration.declare(key.ckanext.qa.queue.bulk).set_description(
+            'Real name of the logical "bulk" queue for QA jobs. Default: bulk.'
+        )
+        declaration.declare('qa.resource_format_openness_scores_json').set_description(
+            'Path to a JSON file with openness scores per resource format. '
+            'Default: the resource_format_openness_scores.json shipped with ckanext-qa.'
+        )
+
     # IConfigurer
 
     def update_config(self, config):

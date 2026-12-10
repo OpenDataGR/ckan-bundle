@@ -1,3 +1,4 @@
+import logging
 from unittest.mock import patch
 
 import pytest
@@ -5,6 +6,7 @@ from flask import Flask
 from ckan import plugins
 from ckan.plugins.toolkit import config
 from ckanext.matomo import tracking
+from ckanext.matomo.matomo_api import MatomoAPI
 
 
 @pytest.mark.usefixtures("clean_db")
@@ -20,18 +22,25 @@ def test_script_tag_present(app):
 @pytest.mark.ckan_config('ckanext.matomo.api_domain', 'https://api.example.test/index.php')
 @pytest.mark.ckan_config('ckanext.matomo.site_id', '19')
 @pytest.mark.ckan_config('ckanext.matomo.token_auth', 'test-token')
+@pytest.mark.ckan_config('ckanext.matomo.api_timeout', '3,10')
 def test_matomo_config_declarations(caplog):
     settings = {
         'domain': 'https://analytics.example.test',
         'api_domain': 'https://api.example.test/index.php',
         'site_id': '19',
         'token_auth': 'test-token',
+        'api_timeout': '3,10',
     }
-    for name, value in settings.items():
-        option = 'ckanext.matomo.' + name
-        assert config.is_declared(option)
-        assert config.get(option) == value
-        assert 'Option %s is not declared' % option not in caplog.messages
+    with caplog.at_level(logging.WARNING, logger='ckan.common'):
+        for name, value in settings.items():
+            option = 'ckanext.matomo.' + name
+            assert config.is_declared(option)
+            assert config.get(option) == value
+            assert 'Option %s is not declared' % option not in caplog.messages
+        # Το api_timeout μέσα από τον πραγματικό κώδικα ("connect,read").
+        api = MatomoAPI('https://analytics.example.test', '19', 'test-token')
+        assert api.request_timeout == (3, 10)
+    assert 'Option ckanext.matomo.api_timeout is not declared' not in caplog.messages
 
 
 @pytest.mark.parametrize('token', [None, '', 'test-token'])

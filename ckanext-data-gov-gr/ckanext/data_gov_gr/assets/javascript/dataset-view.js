@@ -29,9 +29,6 @@
               // Ορίζουμε highlight στο πεδίο
               englishField.style.border = "2px solid #4CAF50";
               englishField.style.backgroundColor = "#e8f5e9";
-          } else {
-            console.log("User clicked NO");
-            // cancel or ignore
           }
         });
 
@@ -41,10 +38,6 @@
           englishField.style.border = "";
           englishField.style.backgroundColor = "";
         }, 3000); // optional delay before removing highlight
-
-
-      } else {
-        console.log("Translation failed.");
       }
     }).catch(error => {
       console.error("Unexpected error:", error);

@@ -12,6 +12,28 @@ class AzurefilestorePlugin(plugins.SingletonPlugin):
     plugins.implements(plugins.IBlueprint)
     plugins.implements(plugins.IUploader)
 
+    if hasattr(plugins, 'IConfigDeclaration'):
+        plugins.implements(plugins.IConfigDeclaration)
+
+    # IConfigDeclaration
+
+    def declare_config_options(self, declaration, key):
+        # Χωρίς default: το configure απαιτεί να έχουν οριστεί στο ini.
+        declaration.annotate('Azure file store')
+        azure = key.ckanext.azurefilestore
+        declaration.declare(azure.connect_str).set_description(
+            'Azure Storage connection string.'
+        )
+        declaration.declare(azure.container_name).set_description(
+            'Azure Blob container that holds the uploaded files.'
+        )
+        declaration.declare(azure.storage_account).set_description(
+            'Azure Storage account name.'
+        )
+        declaration.declare(azure.account_key).set_description(
+            'Azure Storage account key.'
+        )
+
     # IConfigurer
 
     def update_config(self, config_):

@@ -3,7 +3,13 @@ from datetime import datetime, timezone
 import pytest
 from freezegun import freeze_time
 
+from ckanext.contact.routes import _helpers
 from ckanext.contact.routes._helpers import build_subject
+
+
+class FakeConfig(dict):
+    def get(self, key, default=None):
+        return super().get(key, default)
 
 
 class TestBuildSubject:
@@ -83,3 +89,37 @@ class TestBuildSubject:
     def test_prefix_provided(self):
         subject = build_subject(subject='TEST')
         assert subject == 'PREFIX: TEST'
+
+
+class TestSendGroupedEmail:
+    def test_graph_enabled_uses_graph_transport(self, monkeypatch):
+        config = FakeConfig({
+            'ckan.site_title': 'Test CKAN',
+            'ckan.hide_version': True,
+            'ckanext.graph_mail.enabled': True,
+            'ckanext.graph_mail.sender_user': 'notifications@example.gov.gr',
+        })
+        sent_messages = []
+
+        def fake_send_graph(msg):
+            sent_messages.append(msg)
+
+        def fail_smtp(*args, **kwargs):
+            raise AssertionError('SMTP must not be used when Graph succeeds')
+
+        monkeypatch.setattr(_helpers, 'config', config)
+        monkeypatch.setattr(_helpers, '_send_grouped_email_graph', fake_send_graph)
+        monkeypatch.setattr(_helpers.smtplib, 'SMTP', fail_smtp)
+
+        _helpers.send_grouped_email(
+            to_emails=['to@example.gov.gr'],
+            cc_emails=['cc@example.gov.gr'],
+            recipient_name='Recipient',
+            subject='Subject',
+            body='Body',
+        )
+
+        assert len(sent_messages) == 1
+        assert sent_messages[0]['To'] == 'Recipient <to@example.gov.gr>'
+        assert sent_messages[0]['Cc'] == 'cc@example.gov.gr'
+        assert sent_messages[0]['From'] == 'Test CKAN <notifications@example.gov.gr>'

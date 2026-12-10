@@ -52,7 +52,7 @@
                     {% endif %}
                 </div>
 
-                {% if extended_fields %}
+                {% if extended_fields and h.contact_support_tree_enabled() %}
                 <div class="form-group control-medium">
                     <label for="field-subject-type">Θέμα επικοινωνίας</label>
                     <select id="field-subject-type" name="subject_type" class="form-control">

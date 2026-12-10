@@ -84,6 +84,10 @@ msgstr "Αναζήτηση..."
 msgid "No results found."
 msgstr "Δεν βρέθηκαν αποτελέσματα."
 
+#: ckanext/data_gov_gr/templates/scheming/form_snippets/select-location.html:43
+msgid "Searching..."
+msgstr "Αναζήτηση..."
+
 #: ckanext/data_gov_gr/templates/scheming/form_snippets/location.html:102
 #: ckanext/data_gov_gr/templates/scheming/form_snippets/location.html:279
 msgid "Population"
@@ -739,6 +743,9 @@ msgstr "Σύνολο προστατευόμενων δεδομένων"
 
 msgid "Datasets/APIs/Decisions"
 msgstr "Σύνολα Δεδομένων/APIs/Αποφάσεις"
+
+msgid "Datasets/APIs"
+msgstr "Σύνολα Δεδομένων/APIs"
 
 msgid "There is no description for this dataset"
 msgstr "Δεν υπάρχει περιγραφή για αυτό το σύνολο δεδομένων"

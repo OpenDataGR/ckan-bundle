@@ -22,7 +22,9 @@ def proxy_service(id, resource_id):
 
 
 def proxy_service_url(map_id):
-    url = toolkit.config.get("ckanext.spatial.common_map." + map_id + ".url")
+    # Δυναμικό κλειδί (ανά map_id), δεν μπορεί να δηλωθεί: το ρητό default None
+    # αποφεύγει την προειδοποίηση «Option … is not declared».
+    url = toolkit.config.get("ckanext.spatial.common_map." + map_id + ".url", None)
     req = p.toolkit.request
     return utils.proxy_service_url(req, url, map_id)
 

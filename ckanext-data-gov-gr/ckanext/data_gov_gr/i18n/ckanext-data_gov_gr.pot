@@ -1919,6 +1919,7 @@ msgid "Προσθήκη Συνόλου Δεδομένων - Υπηρεσίας �
 msgstr ""
 
 #: ckanext/data_gov_gr/templates/organization/read_base.html:5
+#: ckanext/data_gov_gr/templates/organization/snippets/info.html:11
 msgid "Datasets/APIs/Decisions"
 msgstr ""
 

@@ -115,12 +115,9 @@ document.addEventListener('DOMContentLoaded', function() {
     const advancedTab = document.getElementById('advanced-tab');
     const simpleSearch = document.getElementById('simple_search');
     const advancedSearch = document.getElementById('advanced_search');
-    console.log('Αρχικοποίηση');
 
     // Ανάλογα με την επιλογή του χρήστη, εμφανίζουμε τη σωστή καρτέλα
     simpleTab.addEventListener('click', function() {
-        console.log('καρτέλα');
-
         event.preventDefault();
 
         const searchUrl = '/dataset';
@@ -133,8 +130,6 @@ document.addEventListener('DOMContentLoaded', function() {
     });
 
     advancedTab.addEventListener('click', function() {
-        console.log('καρτέλα');
-
         event.preventDefault();
 
         simpleSearch.style.display = 'none';
@@ -328,7 +323,6 @@ document.addEventListener('DOMContentLoaded', function() {
 
         // Ανακατεύθυνση στο νέο, συνδυαστικό URL
         window.location.href = fullUrl;
-        console.log('Final combined URL:', fullUrl);
     });
 });
 
@@ -338,8 +332,6 @@ document.addEventListener('DOMContentLoaded', function() {
 });
 
 function findFilters() {
-    console.log('findFilters');
-
     // Αναλύουμε το query string από το URL
     const urlParams = new URLSearchParams(window.location.search);
     const query = urlParams.get('q');  // Παίρνουμε το query string μετά το 'q='

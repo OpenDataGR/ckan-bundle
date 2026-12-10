@@ -56,6 +56,10 @@ class MatomoPlugin(MixinPlugin, plugins.SingletonPlugin, DefaultTranslation):
         declaration.declare(matomo.api_domain).set_description('Optional URL for the Matomo reporting API.')
         declaration.declare(matomo.site_id).set_description('Matomo site ID for this CKAN site.')
         declaration.declare(matomo.token_auth).set_description('Authentication token for the Matomo API.')
+        # Χωρίς default: το MatomoAPI έχει δική του προεπιλογή (5, 15).
+        declaration.declare(matomo.api_timeout).set_description(
+            'Timeout in seconds for Matomo API requests: "read" or "connect,read". Default: 5,15.'
+        )
 
     # IConfigurable
 

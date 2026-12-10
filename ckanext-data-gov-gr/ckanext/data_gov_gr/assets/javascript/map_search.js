@@ -1,6 +1,4 @@
 document.addEventListener('DOMContentLoaded', function () {
-  console.log('Initializing map search...');
-
   // Έλεγγος αν υπάρχει ο χάρτης στη σελίδα
   const mapElement = document.getElementById('map');
   if (!mapElement) {
@@ -131,8 +129,6 @@ document.addEventListener('DOMContentLoaded', function () {
     addBasemapByKey(basemapKey);
     markMapTilesAsDecorative();
     refreshMapSize();
-
-    console.log('Map initialized successfully');
 
     // Συνάρτηση ενημέρωσης bbox
     function updateBBoxInput() {

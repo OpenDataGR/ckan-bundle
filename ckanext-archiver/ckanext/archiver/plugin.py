@@ -198,6 +198,46 @@ class ArchiverPlugin(p.SingletonPlugin, p.toolkit.DefaultDatasetForm):
             'Days before a URL check is considered stale in check_only mode. '
             'Set to 0 to disable expiration.'
         )
+        # Χωρίς default: το job_dedup.get_strategy έχει δική του προεπιλογή (redis).
+        from ckanext.archiver import job_dedup
+        declaration.declare(job_dedup.strategy_config_key('archiver')).set_description(
+            'Archiver job deduplication strategy: redis (default) or none.'
+        )
+        # Ουρές, check_only και αρχειοθέτηση: χωρίς default, γιατί ο κώδικας
+        # έχει δικές του προεπιλογές (π.χ. _config_int, resolve_queue).
+        declaration.declare('ckanext.archiver.queue.priority').set_description(
+            'Real name of the logical "priority" queue for archiver jobs. Default: priority.'
+        )
+        declaration.declare('ckanext.archiver.queue.bulk').set_description(
+            'Real name of the logical "bulk" queue for archiver jobs. Default: bulk.'
+        )
+        declaration.declare('ckanext.archiver.check_only.timeout').set_description(
+            'Timeout in seconds of each HTTP request in check_only mode. Default: 15.'
+        )
+        declaration.declare('ckanext.archiver.check_only.host_timeout_limit').set_description(
+            'Consecutive timeouts of one host after which its remaining URLs in the same job '
+            'are skipped in check_only mode. 0 disables it. Default: 3.'
+        )
+        declaration.declare('ckanext.archiver.check_only.retries').set_description(
+            'Retries after a temporary failure in check_only mode. Default: 1.'
+        )
+        declaration.declare('ckanext.archiver.check_only.failure_threshold').set_description(
+            'Consecutive failures after which a URL is considered broken in check_only mode. Default: 3.'
+        )
+        declaration.declare('ckanext.archiver.job_timeout').set_description(
+            'Timeout in seconds of archiver jobs. Default: 3600 in check_only mode, '
+            'otherwise ckan.jobs.timeout. 0 or negative uses ckan.jobs.timeout.'
+        )
+        declaration.declare('ckanext-archiver.cache_url_root').set_description(
+            'Base URL under which archived copies of resources are served.'
+        )
+        declaration.declare('ckanext-archiver.archive_dir').set_description(
+            'Directory where archived copies of resources are stored.'
+        )
+        declaration.declare('ckan.site_url_internally').set_description(
+            'Internal site URL used by the archiver to reach resources hosted on this site. '
+            'Default: ckan.site_url.'
+        )
 
     # IActions
 

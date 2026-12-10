@@ -5,7 +5,6 @@ let geonamesById = new Map();
 // Άνοιγμα dialog
 function onOpenDialog(event, idx) {
   index = idx;
-  console.log(index);
   suppressEvent(event);
   clearTableRows();
   document.body.style.overflow = 'hidden';
@@ -121,18 +120,29 @@ function onSearch(event) {
     return;
   }
 
-  const tableBody = document.querySelector("#dataTable tbody");
-  tableBody.innerHTML = "<tr><td colspan='6'> Αναζήτηση... </td></tr>";
+  const tableBody = document.getElementById("dataBody") || document.querySelector("#dataTable tbody");
+  const searchingLabel = tableBody?.dataset?.searchingLabel || "Αναζήτηση...";
+  const noResultsLabel = tableBody?.dataset?.noResultsLabel || "No results found.";
+  renderTableMessage(tableBody, searchingLabel);
 
   searchGeonames(query).then(result => {
-    tableBody.innerHTML = "";
+    if (tableBody) tableBody.replaceChildren();
     const geonames = result?.result?.geonames || [];
     if (geonames && geonames.length > 0) {
       loadGeonames(geonames);
     } else {
-      tableBody.innerHTML = "<tr><td colspan='6'> {{ _('No results found.') }}</td></tr>";
+      renderTableMessage(tableBody, noResultsLabel);
     }
   });
+}
+
+function renderTableMessage(tableBody, message) {
+  if (!tableBody) return;
+  tableBody.replaceChildren();
+  const row = tableBody.insertRow();
+  const cell = row.insertCell();
+  cell.colSpan = 6;
+  cell.textContent = message;
 }
 
 /**
@@ -151,10 +161,11 @@ function onSearch(event) {
 function loadGeonames(geonames) {
   clearTableRows();
   const tableBody = document.getElementById("dataBody");
+  if (!tableBody) return;
   geonamesById = new Map();
 
   geonames.forEach(location => {
-    const geonameId = String(location.geonameId || "");
+    const geonameId = String(location.geonameId ?? "");
     const population = Number(location.population);
     const populationDisplay = Number.isFinite(population) ? population.toLocaleString() : "";
     if (geonameId) {
@@ -163,14 +174,21 @@ function loadGeonames(geonames) {
 
     const row = tableBody.insertRow();
     row.dataset.geonameId = geonameId;
-    row.innerHTML = `
-      <td>${location.name}</td>
-      <td>${location.countryName}</td>
-      <td>${location.adminName1}</td>
-      <td>${populationDisplay}</td>
-      <td>${location.lat}</td>
-      <td>${location.lng}</td>
-    `;
+
+    const cellValues = [
+      location.name ?? "",
+      location.countryName ?? "",
+      location.adminName1 ?? "",
+      populationDisplay,
+      location.lat ?? "",
+      location.lng ?? ""
+    ];
+
+    cellValues.forEach(value => {
+      const cell = row.insertCell();
+      cell.textContent = String(value);
+    });
+
     row.onclick = () => selectRow(row);
   });
 }
@@ -218,7 +236,7 @@ async function onConfirmSelection(event) {
     return;
   }
 
-  const name = selectedRow.getElementsByTagName('td')[0].innerText;
+  const name = selectedRow.cells[0]?.textContent ?? "";
   const detailsResult = await getGeonameDetails(geoname.geonameId);
   const bboxFromDetails = detailsResult?.result?.bbox || "";
 
@@ -245,7 +263,7 @@ async function onConfirmSelection(event) {
  */
 function clearTableRows() {
   const dataBody = document.getElementById('dataBody');
-  if (dataBody) dataBody.innerHTML = '';
+  if (dataBody) dataBody.replaceChildren();
 }
 
 /**

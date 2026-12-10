@@ -1,9 +1,13 @@
 # -*- coding: utf-8 -*-
 
+import logging
+
 import ckan.plugins as p
 import pytest
 from ckan.tests import factories, helpers
 from libcloud.storage.types import ObjectDoesNotExistError
+
+from ckanext.cloudstorage import helpers as cloudstorage_helpers
 
 
 @pytest.mark.usefixtures("with_driver_options", "with_plugins", "clean_db")
@@ -48,3 +52,26 @@ class TestCloudstoragePlugin(object):
         helpers.call_action("resource_delete", id=resource["id"])
         with pytest.raises(p.toolkit.ObjectNotFound):
             helpers.call_action("resource_show", id=resource["id"])
+
+
+@pytest.mark.skipif(not hasattr(p, "IConfigDeclaration"), reason="CKAN lacks config declarations")
+@pytest.mark.usefixtures("with_plugins")
+@pytest.mark.ckan_config("ckan.plugins", "cloudstorage")
+@pytest.mark.ckan_config("ckanext.cloudstorage.driver", "S3")
+@pytest.mark.ckan_config("ckanext.cloudstorage.driver_options", "{}")
+@pytest.mark.ckan_config("ckanext.cloudstorage.container_name", "test-container")
+@pytest.mark.ckan_config("ckanext.cloudstorage.max_upload_size_gb", "2")
+def test_config_declarations(caplog):
+    settings = {
+        "ckanext.cloudstorage.driver": "S3",
+        "ckanext.cloudstorage.driver_options": "{}",
+        "ckanext.cloudstorage.container_name": "test-container",
+        "ckanext.cloudstorage.max_upload_size_gb": "2",
+    }
+    with caplog.at_level(logging.WARNING, logger="ckan.common"):
+        for option, value in settings.items():
+            assert p.toolkit.config.get(option) == value
+        assert cloudstorage_helpers.max_upload_size() == "2"
+    for option in settings:
+        assert p.toolkit.config.is_declared(option)
+        assert "Option %s is not declared" % option not in caplog.messages

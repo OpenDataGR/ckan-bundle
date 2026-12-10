@@ -1,8 +1,12 @@
+import logging
+
 import pytest
 import six
+from ckan import plugins as p
 from ckan.plugins import toolkit as tk
 from ckan.tests import factories
 import ckanext.report.model as report_model
+from ckanext.report import lib as report_lib
 
 
 def _assert_in_body(string, response):
@@ -81,3 +85,15 @@ class TestReportPlugin(object):
         else:
             _assert_status(res, 302)
             assert res.headers.get('Location') == 'http://localhost:5000/report/tagless-datasets'
+
+
+@pytest.mark.skipif(not hasattr(p, 'IConfigDeclaration'), reason='CKAN lacks config declarations')
+@pytest.mark.usefixtures('with_plugins')
+@pytest.mark.ckan_config('ckan.plugins', 'report')
+@pytest.mark.ckan_config('ckanext-report.notes.dataset', "'test-note'")
+def test_report_config_declarations(caplog):
+    option = 'ckanext-report.notes.dataset'
+    with caplog.at_level(logging.WARNING, logger='ckan.common'):
+        assert report_lib.dataset_notes(None) == 'test-note'
+    assert tk.config.is_declared(option)
+    assert 'Option %s is not declared' % option not in caplog.messages
