@@ -4,7 +4,7 @@ import ckan.plugins.toolkit as toolkit
 
 
 def _cfg_bool(key: str, default: bool = True) -> bool:
-    val = toolkit.config.get(key)
+    val = toolkit.config.get(key, None)
     if val is None:
         return default
     if isinstance(val, bool):

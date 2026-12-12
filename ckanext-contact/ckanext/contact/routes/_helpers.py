@@ -187,16 +187,21 @@ def get_central_recipient_emails():
 
 def get_dataset_recipient_emails(context, data_dict):
     if not data_dict.get('package_id'):
-        return None, []
+        return None, None, []
 
     pkg_dict = toolkit.get_action('package_show')(
         context, {'id': data_dict['package_id']}
     )
 
+    # Κάθε τύπος πακέτου (dataset, data-service, decision) έχει δική του
+    # διαδρομή στο scheming, με πρόθεμα το όνομα του τύπου.
+    pkg_type = pkg_dict.get('type') or 'dataset'
+    url_label = 'Data service URL' if pkg_type == 'data-service' else 'Dataset URL'
+
     dataset_url = None
     site_url = (config.get('ckan.site_url') or '').rstrip('/')
     if site_url and pkg_dict.get('name'):
-        dataset_url = f'{site_url}/dataset/{pkg_dict["name"]}'
+        dataset_url = f'{site_url}/{pkg_type}/{pkg_dict["name"]}'
 
     recipients = []
 
@@ -214,7 +219,7 @@ def get_dataset_recipient_emails(context, data_dict):
         )
         recipients.append(org_dict.get('email'))
 
-    return dataset_url, _dedupe_emails(recipients)
+    return dataset_url, url_label, _dedupe_emails(recipients)
 
 
 def _format_recipient_header(emails, recipient_name=None):
@@ -544,11 +549,11 @@ def submit():
         recipient_name = toolkit.config.get('ckanext.contact.recipient_name') or toolkit.config.get('ckan.site_title')
 
         # --------------Ανάκτηση Στοιχείων Συντάκτη--------
-        dataset_url, dataset_recipient_emails = get_dataset_recipient_emails(
-            context, data_dict
+        dataset_url, url_label, dataset_recipient_emails = (
+            get_dataset_recipient_emails(context, data_dict)
         )
         if dataset_url:
-            body_parts.append(f'  Dataset URL : {dataset_url}')
+            body_parts.append(f'  {url_label} : {dataset_url}')
 
         if dataset_recipient_emails:
             to_emails = dataset_recipient_emails

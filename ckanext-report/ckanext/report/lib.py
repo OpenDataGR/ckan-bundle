@@ -136,7 +136,134 @@ def percent(numerator, denominator):
     return round((numerator * 100.0) / denominator, 1)
 
 
-def make_csv_from_dicts(rows):
+# Κρυφό κλειδί των συγκεντρωτικών αναφορών (μία γραμμή ανά οργανισμό). Ο
+# πίνακας της cache μετρά μόνο τα δημόσια σύνολα· εδώ μένουν χωριστά οι
+# μετρητές των private, ανά ομάδα permission labels, και προστίθενται κατά την
+# προβολή μόνο για όσους χρήστες τα βλέπουν. Δεν φτάνει ποτέ στην έξοδο.
+ACCESS_COUNTS_KEY = '_access_counts'
+
+
+def private_package_labels(pkg):
+    '''
+    Τα permission labels ενός μη δημόσιου συνόλου, ως ταξινομημένο tuple, ή
+    None για δημόσιο σύνολο. Είναι τα labels με τα οποία κρίνει και το
+    package_show αν ένας χρήστης βλέπει το σύνολο.
+    '''
+    if pkg.state == 'active' and not pkg.private:
+        return None
+    import ckan.lib.plugins as lib_plugins
+    return tuple(sorted(
+        lib_plugins.get_permission_labels().get_dataset_labels(pkg)))
+
+
+def add_counts(target, counts):
+    '''Προσθέτει στο target (επιτόπου) τους αριθμητικούς μετρητές του counts.'''
+    for key, value in counts.items():
+        target[key] = target.get(key, 0) + value
+    return target
+
+
+def access_counts_entry(organization_title, public_counts, private_counts,
+                        position=None):
+    '''
+    Εγγραφή οργανισμού για το ACCESS_COUNTS_KEY. Το private_counts είναι dict
+    labels -> μετρητές· το position είναι η θέση στον πίνακα για οργανισμό
+    χωρίς δημόσια σύνολα (μόνο όταν η αναφορά δεν ταξινομεί ξανά τον πίνακα).
+    '''
+    entry = {
+        'organization_title': organization_title,
+        'public': public_counts,
+        'private': [{'labels': list(labels), 'counts': counts}
+                    for labels, counts in private_counts.items()],
+    }
+    if position is not None:
+        entry['position'] = position
+    return entry
+
+
+def user_access_labels(context):
+    '''
+    Τα permission labels του χρήστη του context, ή None όταν ο χρήστης βλέπει
+    όλα τα σύνολα (sysadmin ή ignore_auth).
+
+    Είναι ο κανόνας του package_show του core. Τα plugins που αλλάζουν εδώ το
+    package_show auth (π.χ. showcase) αφορούν τύπους που οι αναφορές δεν
+    μετρούν.
+    '''
+    from ckan import model
+    import ckan.lib.plugins as lib_plugins
+
+    context = context or {}
+    if context.get('ignore_auth'):
+        return None
+    user_obj = context.get('auth_user_obj')
+    if user_obj is None and context.get('user'):
+        user_obj = model.User.get(context['user'])
+    if user_obj is None or getattr(user_obj, 'is_anonymous', False):
+        return {'public'}
+    if user_obj.sysadmin:
+        return None
+    return set(lib_plugins.get_permission_labels()
+               .get_user_dataset_labels(user_obj))
+
+
+def merge_visible_private_counts(data, context, build_row, build_summary,
+                                 sort_key=None):
+    '''
+    Συγκεντρωτικές αναφορές: προσθέτει στις γραμμές των οργανισμών τους
+    μετρητές των private συνόλων που βλέπει ο χρήστης και ξαναϋπολογίζει τα
+    σύνολα της αναφοράς. Αφαιρεί πάντα το ACCESS_COUNTS_KEY από τα data.
+
+    build_row(organization_name, organization_title, counts): η γραμμή του
+    οργανισμού από τους μετρητές του.
+    build_summary(totals, table): dict με τα συνολικά πεδία της αναφοράς.
+    sort_key: η ταξινόμηση του πίνακα· χωρίς αυτήν, οι νέες γραμμές μπαίνουν
+    στη θέση (position) που είχαν κατά την παραγωγή.
+    '''
+    access_counts = data.pop(ACCESS_COUNTS_KEY, None)
+    organizations = (access_counts or {}).get('organizations') or {}
+    if not organizations:
+        return data
+
+    user_labels = user_access_labels(context)
+    totals = dict(access_counts.get('totals') or {})
+    table = data.get('table') or []
+    row_index = dict((row.get('organization_name'), i)
+                     for i, row in enumerate(table))
+    new_rows = []
+    changed = False
+    for organization_name, entry in organizations.items():
+        visible = [bucket['counts'] for bucket in entry.get('private', [])
+                   if user_labels is None or
+                   user_labels.intersection(bucket['labels'])]
+        if not visible:
+            continue
+        counts = dict(entry.get('public') or {})
+        for bucket_counts in visible:
+            add_counts(counts, bucket_counts)
+            add_counts(totals, bucket_counts)
+        row = build_row(organization_name, entry['organization_title'], counts)
+        changed = True
+        if organization_name in row_index:
+            table[row_index[organization_name]] = row
+        else:
+            new_rows.append((entry.get('position', len(table)), row))
+
+    if not changed:
+        return data
+    # Οι θέσεις αφορούν τον πίνακα χωρίς τις νέες γραμμές, οπότε κάθε
+    # προηγούμενη εισαγωγή μετατοπίζει τις επόμενες κατά μία
+    for offset, (position, row) in enumerate(
+            sorted(new_rows, key=lambda item: item[0])):
+        table.insert(position + offset, row)
+    if sort_key is not None:
+        table.sort(key=sort_key)
+    data['table'] = table
+    data.update(build_summary(totals, table))
+    return data
+
+
+def make_csv_from_dicts(rows, columns=None):
     import csv
 
     csvout = StringIO()
@@ -149,17 +276,12 @@ def make_csv_from_dicts(rows):
         dialect='excel',
         quoting=csv.QUOTE_NONNUMERIC
     )
-    # extract the headers by looking at all the rows and
-    # get a full list of the keys, retaining their ordering
-    headers_ordered = []
-    headers_set = set()
-    for row in rows:
-        new_headers = set(row.keys()) - headers_set
-        headers_set |= new_headers
-        for header in row.keys():
-            if header in new_headers:
-                headers_ordered.append(header)
-    csvwriter.writerow(headers_ordered)
+    if columns is None:
+        headers_ordered = list(OrderedDict.fromkeys(key for row in rows for key in row))
+        csvwriter.writerow(headers_ordered)
+    else:
+        headers_ordered = list(columns)
+        csvwriter.writerow([columns[key] for key in headers_ordered])
     for row in rows:
         items = []
         for header in headers_ordered:
@@ -307,6 +429,13 @@ def _load_report_packages(package_refs, chunk_size=500):
     return packages
 
 
+def _needs_post_access_filter(data):
+    # Οι συγκεντρωτικές αναφορές με μετρητές private χρειάζονται τον post
+    # filter, ακόμη κι όταν δεν κόπηκε καμία γραμμή
+    return bool(data.get('_requires_post_access_filter') or
+                ACCESS_COUNTS_KEY in data)
+
+
 def filter_report_data_by_package_show_access(data, context, report=None):
     '''
     Filters report rows that reference datasets, keeping only rows
@@ -315,6 +444,20 @@ def filter_report_data_by_package_show_access(data, context, report=None):
     This is applied at request-time (after pulling cached report data) so that
     private dataset details do not leak to unauthorized users via reports.
     '''
+    filtered = data
+    try:
+        filtered = _filter_report_rows_by_package_show_access(
+            data, context, report=report)
+    finally:
+        # Οι μετρητές των private δεν βγαίνουν ποτέ στην έξοδο, ακόμη κι αν
+        # ο post filter δεν έτρεξε ή απέτυχε· τότε μένουν μόνο τα δημόσια
+        for item in (data, filtered):
+            if isinstance(item, dict):
+                item.pop(ACCESS_COUNTS_KEY, None)
+    return filtered
+
+
+def _filter_report_rows_by_package_show_access(data, context, report=None):
     if not isinstance(data, dict) or 'table' not in data:
         return data
 
@@ -326,7 +469,7 @@ def filter_report_data_by_package_show_access(data, context, report=None):
 
     table = data.get('table')
     if not isinstance(table, list) or not table:
-        if data.get('_requires_post_access_filter'):
+        if _needs_post_access_filter(data):
             return _apply_post_access_filter(report, data, context)
         return data
 
@@ -399,6 +542,6 @@ def filter_report_data_by_package_show_access(data, context, report=None):
     data['table'] = filtered
     if was_filtered:
         data['access_filtered'] = True
-    if was_filtered or data.get('_requires_post_access_filter'):
+    if was_filtered or _needs_post_access_filter(data):
         data = _apply_post_access_filter(report, data, context)
     return data

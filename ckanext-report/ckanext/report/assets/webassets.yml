@@ -6,3 +6,9 @@ report_js:
       - base/main
   contents:
     - report.js
+
+external_resource_pagination:
+  filter: rjsmin
+  output: ckanext-report/%(version)s_external-resource-pagination.js
+  contents:
+    - external-resource-pagination.js

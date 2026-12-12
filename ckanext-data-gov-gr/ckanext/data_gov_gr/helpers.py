@@ -1244,7 +1244,7 @@ def get_powerbi_embed_url():
         return admin_value.strip()
 
     # 2. Fallback to static config option in ckan.ini
-    ini_value = toolkit.config.get('powerbi.embed_url')
+    ini_value = toolkit.config.get('powerbi.embed_url', None)
     if ini_value:
         return ini_value.strip()
 

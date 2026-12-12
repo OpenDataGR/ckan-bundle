@@ -1,0 +1,113 @@
+{% asset 'report/external_resource_pagination' %}
+
+{% macro paginated_table(label, singular, plural) %}
+  <div data-report-pagination data-singular="{{ singular }}" data-plural="{{ plural }}">
+    <div class="mb-2" data-page-options hidden>
+      <label>Ανά σελίδα
+        <select class="form-select form-select-sm d-inline-block w-auto" aria-label="Ανά σελίδα · {{ label }}">
+          {% for size in (20, 50, 100) %}<option value="{{ size }}">{{ size }}</option>{% endfor %}
+        </select>
+      </label>
+    </div>
+    <div class="table-responsive" tabindex="-1" role="region" aria-label="{{ label }}">
+      {{ caller() }}
+    </div>
+    <p class="text-muted" role="status" data-page-range></p>
+    <nav aria-label="Σελίδες · {{ label }}" hidden>
+      <ul class="pagination flex-wrap"></ul>
+    </nav>
+  </div>
+{% endmacro %}
+
+{% macro origin_link(row) %}
+  <a href="{{ row.origin }}" target="_blank" rel="noopener noreferrer"
+     aria-label="{{ row.domain }} (άνοιγμα σε νέα καρτέλα)">{{ row.domain }} ↗</a>
+{% endmacro %}
+
+{% if options.organization is none %}
+  <h4>Ανά οργανισμό</h4>
+  {% call paginated_table('Οργανισμοί', 'οργανισμό', 'οργανισμούς') %}
+    <table class="table table-striped table-condensed">
+      <thead><tr>
+        <th scope="col" data-sort-type="text">Οργανισμός</th>
+        <th scope="col" data-sort-type="count" aria-sort="descending">Πόροι με εξωτερικό URL</th>
+        <th scope="col" data-sort-type="count">Διαφορετικά datasets</th>
+        <th scope="col" data-sort-type="count">Διαφορετικά domains/IP</th>
+      </tr></thead>
+      <tbody>
+        {% for row in table %}
+          <tr>
+            <th scope="row"><a href="{{ h.url_for('report.org', report_name=report_name, organization=row.organization_name) }}">{{ row.organization_title }}</a></th>
+            <td>{{ row.resource_count }}</td><td>{{ row.dataset_count }}</td><td>{{ row.host_count }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% endcall %}
+  <details class="report-domain-summary" open>
+    <summary>Ανά domain ή IP ({{ data.domains|length }})</summary>
+    <p class="pt-2">
+      <a class="btn btn-primary text-decoration-none" href="{{ h.report__relative_url_for(format='csv', csv_table='domains') }}">{{ data.csv_tables.domains.label }}</a>
+    </p>
+    {% set visibility_order = {'Μόνο δημόσια': 0, 'Δημόσια και ιδιωτικά': 1, 'Μόνο ιδιωτικά': 2} %}
+    {% call paginated_table('Domains και IP', 'domain/IP', 'domains/IP') %}
+      <table class="table table-striped table-condensed">
+        <thead><tr>
+          <th scope="col" data-sort-type="text">Domain/IP</th>
+          <th scope="col" data-sort-type="count" aria-sort="descending">Πόροι</th>
+          <th scope="col" data-sort-type="count">Datasets</th>
+          <th scope="col" data-sort-type="count">Οργανισμοί</th>
+          <th scope="col" data-sort-type="rank">Ορατότητα datasets</th>
+          <th scope="col">Ενδεικτικός πόρος</th><th scope="col">Dataset του ενδεικτικού πόρου</th>
+        </tr></thead>
+        <tbody class="text-nowrap">
+          {% for row in data.domains %}
+            <tr>
+              <th scope="row" data-sort-value="{{ row.domain }}">{{ origin_link(row) }}</th>
+              <td>{{ row.resource_count }}</td><td>{{ row.dataset_count }}</td><td>{{ row.organization_count }}</td>
+              <td data-sort-value="{{ visibility_order.get(row.visibility, 3) }}">{{ row.visibility }}</td>
+              <td><a href="{{ h.url_for('dataset_resource.read', id=row.example_package_id, resource_id=row.example_resource_id) }}">{{ row.example_resource_id }}</a></td>
+              <td><a href="{{ h.url_for('dataset.read', id=row.example_package_id) }}">{{ row.example_package_id }}</a> ({{ row.example_visibility }})</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    {% endcall %}
+  </details>
+{% else %}
+  {% call paginated_table('Datasets οργανισμού', 'dataset', 'datasets') %}
+    <table class="table table-striped report-dataset-resources">
+      <thead><tr>
+        <th scope="col" data-sort-type="text" aria-sort="ascending">Dataset</th>
+        <th scope="col" data-sort-type="text">Ορατότητα dataset</th>
+        <th scope="col" data-sort-type="count">Πόροι με εξωτερικό URL</th>
+      </tr></thead>
+      <tbody>
+        {% for dataset in table|groupby('package_id')|sort(attribute='list.0.dataset_title') %}
+          {% set first = dataset.list[0] %}
+          <tr>
+            <th scope="row"><a href="{{ h.url_for('dataset.read', id=first.package_id) }}">{{ first.dataset_title }}</a></th>
+            <td>{{ first.dataset_visibility }}</td>
+            <td data-sort-value="{{ dataset.list|length }}"><details>
+              <summary>Προβολή πόρων ({{ dataset.list|length }})</summary>
+              <ul>
+                {% for row in dataset.list %}
+                  {# Older cached rows contain the host only. CKAN resolves their resource URL on click. #}
+                  {% set resource_url = row.resource_url if row.resource_url is defined else h.url_for('dataset_resource.download', id=row.package_id, resource_id=row.resource_id) %}
+                  <li>
+                    <a href="{{ h.url_for('dataset_resource.read', id=row.package_id, resource_id=row.resource_id) }}">{{ row.resource_name }}</a>
+                    · {{ row.domain }}
+                    {% if resource_url %}
+                      · <a href="{{ resource_url }}" target="_blank" rel="noopener noreferrer"
+                           aria-label="Άνοιγμα URL πόρου {{ row.resource_name }} σε νέα καρτέλα">Άνοιγμα URL πόρου ↗</a>
+                    {% endif %}
+                  </li>
+                {% endfor %}
+              </ul>
+            </details></td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% endcall %}
+{% endif %}

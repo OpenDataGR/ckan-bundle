@@ -7,7 +7,8 @@ from ckan.plugins import toolkit
 from ckan import model
 from ckan.lib.mailer import mail_recipient
 from ckanext.report import lib as report_lib
-from ckanext.report.stale_datasets_report import stale_datasets_report
+from ckanext.report.stale_datasets_report import (
+    stale_datasets_report, stale_datasets_post_access_filter)
 from ckan.logic import get_action
 
 
@@ -102,6 +103,11 @@ def send_stale_report(organization=None, send_emails=False, test_email=None):
             click.secho('Sent emails to {} organizations'.format(org_emails_sent), fg='green')
         else:
             # Just display summary
+            if report_lib.ACCESS_COUNTS_KEY in report_data:
+                # Η κονσόλα βλέπει όλα τα σύνολα: προστίθενται και τα private,
+                # που η αναφορά για όλους τους οργανισμούς μετρά χωριστά
+                report_data = stale_datasets_post_access_filter(
+                    report_data, {'ignore_auth': True})
             _display_report_summary(report_data)
             
     except Exception as e:

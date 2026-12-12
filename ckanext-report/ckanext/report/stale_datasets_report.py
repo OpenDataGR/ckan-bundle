@@ -372,12 +372,35 @@ def _dataset_row(pkg, classification, organization_cache):
     ])
 
 
-def _counts_for_packages(packages, today):
-    counts = _empty_counts()
+def _counts_by_access(packages, today):
+    '''
+    Μετρητές των δημόσιων συνόλων και, χωριστά, των private ανά ομάδα
+    permission labels.
+    '''
+    public_counts = _empty_counts()
+    private_counts = OrderedDict()
     for pkg in packages:
         classification = _classification_for_package(pkg, today)
+        labels = lib.private_package_labels(pkg)
+        if labels is None:
+            counts = public_counts
+        else:
+            counts = private_counts.setdefault(labels, _empty_counts())
         _accumulate_counts(counts, classification['status_code'])
-    return counts
+    return public_counts, private_counts
+
+
+def _stale_index_row(organization_name, organization_title, counts):
+    counts = _counts_with_percentage(counts)
+    return OrderedDict((
+        ('organization_name', organization_name),
+        ('organization_title', organization_title),
+        ('total_packages', counts['total_packages']),
+        ('num_stale', counts['num_stale']),
+        ('num_ok', counts['num_ok']),
+        ('num_na', counts['num_na']),
+        ('stale_percentage', counts['stale_percentage']),
+    ))
 
 
 def _report_data(table, counts, total_organizations=None):
@@ -397,11 +420,24 @@ def _report_data(table, counts, total_organizations=None):
     return data
 
 
+def _stale_index_summary(totals, table):
+    data = _report_data(table, totals, total_organizations=len(table))
+    data.pop('table')
+    return data
+
+
 def stale_datasets_index():
-    '''Returns stale dataset counts grouped by organization.'''
+    '''
+    Returns stale dataset counts grouped by organization.
+
+    Ο πίνακας μετρά μόνο τα δημόσια σύνολα· τα private μετρώνται χωριστά
+    (lib.ACCESS_COUNTS_KEY) και προστίθενται κατά την προβολή για όσους τα
+    βλέπουν.
+    '''
     today = date.today()
     total_counts = _empty_counts()
     table = []
+    access_organizations = OrderedDict()
 
     orgs = model.Session.query(model.Group) \
         .filter(model.Group.type == 'organization') \
@@ -409,26 +445,30 @@ def stale_datasets_index():
         .order_by(model.Group.title, model.Group.name)
 
     for org in orgs:
-        counts = _counts_for_packages(
+        counts, private_counts = _counts_by_access(
             _active_datasets_query().filter(model.Package.owner_org == org.id),
             today
         )
+        if private_counts:
+            # Η θέση κρατά τη σειρά του πίνακα (κατά τίτλο) για οργανισμό
+            # που έχει μόνο private σύνολα
+            access_organizations[org.name] = lib.access_counts_entry(
+                _organization_title(org), counts, private_counts,
+                position=len(table))
         if counts['total_packages'] == 0:
             continue
 
         _merge_counts(total_counts, counts)
-        counts = _counts_with_percentage(counts)
-        table.append(OrderedDict((
-            ('organization_name', org.name),
-            ('organization_title', _organization_title(org)),
-            ('total_packages', counts['total_packages']),
-            ('num_stale', counts['num_stale']),
-            ('num_ok', counts['num_ok']),
-            ('num_na', counts['num_na']),
-            ('stale_percentage', counts['stale_percentage']),
-        )))
+        table.append(_stale_index_row(org.name, _organization_title(org),
+                                      counts))
 
-    return _report_data(table, total_counts, total_organizations=len(table))
+    data = _report_data(table, total_counts, total_organizations=len(table))
+    if access_organizations:
+        data[lib.ACCESS_COUNTS_KEY] = {
+            'totals': total_counts,
+            'organizations': access_organizations,
+        }
+    return data
 
 
 def stale_datasets_for_organization(organization):
@@ -518,8 +558,13 @@ def _status_code_from_row(row):
 def stale_datasets_post_access_filter(data, context):
     table = data.get('table', [])
 
-    # Οι γραμμές ανά οργανισμό είναι συγκεντρωτικές και μένουν όπως παρήχθησαν,
-    # όπως στην Ποιότητα Μεταδεδομένων· η σημαία υπάρχει μόνο σε παλιά cached δεδομένα
+    if lib.ACCESS_COUNTS_KEY in data:
+        data.pop('_requires_post_access_filter', None)
+        return lib.merge_visible_private_counts(
+            data, context, _stale_index_row, _stale_index_summary)
+
+    # Παλιά cached δεδομένα χωρίς μετρητές private: οι γραμμές ανά οργανισμό
+    # μένουν όπως παρήχθησαν· η σημαία υπάρχει μόνο σε τέτοια δεδομένα
     if data.pop('_requires_post_access_filter', None) or _aggregate_rows(table):
         return data
 

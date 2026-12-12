@@ -35,6 +35,9 @@ class ReportPlugin(MixinPlugin, p.SingletonPlugin):
             'Python expression evaluated per dataset (with pkg and asbool) for the '
             '"Notes" column of the reports. Empty disables it.'
         )
+        declaration.declare_list(key.ckanext.report.external_resource_hosts.excluded_hosts, []).set_description(
+            'Additional exact hostnames or IPs excluded from the external resource hosts report.'
+        )
 
     # IConfigurer
 
@@ -94,9 +97,11 @@ class TaglessReportPlugin(p.SingletonPlugin):
     def register_reports(self):
         import ckanext.report.reports as reports
         import ckanext.report.contact_email_report as contact_email_report
+        from ckanext.report import external_resource_hosts
         import ckanext.report.stale_datasets_report as stale_report
         return [
             reports.tagless_report_info,
             stale_report.stale_datasets_report_info,
             contact_email_report.contact_email_coverage_report_info,
+            external_resource_hosts.report_info,
         ]

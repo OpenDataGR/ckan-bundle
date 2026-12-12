@@ -33,7 +33,7 @@ def report_data_get(context=None, data_dict=None):
 
     if hasattr(report, 'authorize'):
         user = context['auth_user_obj']
-        options = data_dict['options']
+        options = data_dict.get('options', report.option_defaults)
         if not report.authorize(user, options):
             return {'success': False}
 

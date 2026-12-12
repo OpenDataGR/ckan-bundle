@@ -137,7 +137,16 @@
 {% block scripts %}
   {{ super() }}
 
-  {% if not 'data-service' in request.path and not 'decision' in request.path %}
+  {% if 'showcase' in request.path %}
+
+    {#
+      Οι Επαναχρήσεις (showcase/search.html) αντικαθιστούν το secondary_content
+      χωρίς τον χάρτη, άρα εκεί δεν φορτώνουμε τα scripts του. Το map_search-css
+      μένει, γιατί έχει και γενικούς κανόνες για τα modules της πλαϊνής στήλης.
+    #}
+    {% asset 'data_gov_gr/map_search-css' %}
+
+  {% elif not 'data-service' in request.path and not 'decision' in request.path %}
 
     {#
       Βιβλιοθήκες χάρτη και Map Search CSS/JS: webassets, αποδίδονται στο τέλος

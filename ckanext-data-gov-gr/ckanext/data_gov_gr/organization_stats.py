@@ -187,8 +187,6 @@ def _tracking_locales() -> list[str]:
     for config_key in (
         "ckan.locales_offered",
         "ckan.locale_default",
-        "locale_default",
-        "default_locale",
     ):
         for locale in toolkit.aslist(toolkit.config.get(config_key)):
             locale = str(locale or "").strip().lower()

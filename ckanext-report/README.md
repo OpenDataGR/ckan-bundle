@@ -93,6 +93,29 @@ Generate a single report:
 There is a simple demonstration report included in ckanext-report which you can enable by adding `tagless_report` to your list of `ckan.plugins` in your ckan.ini. Once you've restarted paster or whichever webserver, you should see it listed on the webpage at: `/report`.
 
 
+## External resource hosts
+
+With `report tagless_report` enabled, sysadmins can open
+`/report/external-resource-hosts`. The report counts active resources on active
+packages of type `dataset`, including private datasets. The index offers CSVs
+by organization and by domain/IP. Select an organization to open a resource's
+full URL in a new tab or export it in the per-resource CSV.
+
+The hostname of `ckan.site_url` is excluded automatically. List additional
+exact hostnames or IPs, separated by whitespace, in the CKAN ini:
+
+```ini
+ckanext.report.external_resource_hosts.excluded_hosts = data.gov.gr www.data.gov.gr
+```
+
+Ports do not affect grouping. Subdomains are counted individually. Relative
+paths and single-label hostnames are omitted. Each domain links to the origin
+of its example resource. Scheme-relative URLs and schemes other than HTTP(S),
+FTP(S) and SFTP use HTTPS for this link.
+
+After loading the updated configuration, regenerate the index and organization
+reports with `ckan -c /path/to/ckan.ini report generate external-resource-hosts`.
+
 ## Dataset Notes
 
 Reports that examine datasets include a column 'Dataset Notes', designed to show custom properties of the datasets. There are often key properties that you want to show, such as whether a dataset is private, harvested etc., but it is configurable because every CKAN install is different. To configure the contents of this: put a python expression in the CKAN config `ckanext-report.notes.dataset`.

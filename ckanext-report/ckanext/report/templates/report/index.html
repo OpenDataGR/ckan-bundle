@@ -47,6 +47,8 @@
                       <i class="fa fa-chain-broken"></i>
                     {% elif 'stale-datasets' in report.name %}
                       <i class="fa fa-clock"></i>
+                    {% elif report.name == 'external-resource-hosts' %}
+                      <i class="fa fa-arrow-up-right-from-square" aria-hidden="true"></i>
                     {% else %}
                       <i class="fa fa-bar-chart"></i>
                     {% endif %}

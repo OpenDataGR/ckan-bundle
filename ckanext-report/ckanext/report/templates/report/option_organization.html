@@ -15,6 +15,9 @@ default - Default value for this option
         {% if offer_organization_index %}
           <option value="" {% if value == None %}selected="selected"{% endif %}>-- {{ _('Index of all organizations') }} --</option>
         {% endif %}
+        {% if report_name == 'external-resource-hosts' %}
+          <option value="~unassigned" {% if value == '~unassigned' %}selected{% endif %}>Χωρίς οργανισμό</option>
+        {% endif %}
         {% for org_name, org_title in h.report__organization_list() %}
             <option value="{{org_name}}" {% if value == org_name %}selected="selected" {% endif %}> {{org_title}} </option>
         {% endfor %}

@@ -88,6 +88,9 @@ def view(report_name, organization=None, refresh=False):
         format = options.pop('format')
     else:
         format = None
+    csv_table = 'table'
+    if format == 'csv' and 'csv_table' not in report['option_defaults']:
+        csv_table = options.pop('csv_table', 'table')
     if 'organization' in report['option_defaults']:
         options['organization'] = organization
     options_html = {}
@@ -152,8 +155,13 @@ def view(report_name, organization=None, refresh=False):
                 key = t.get_action('report_key_get')({}, {'id': report_name, 'options': options})
             except t.NotAuthorized:
                 t.abort(401)
-            filename = 'report_%s.csv' % key
-            response = make_response(make_csv_from_dicts(data['table']))
+            exports = data.get('csv_tables', {})
+            if csv_table != 'table' and csv_table not in exports:
+                t.abort(400, 'Unknown CSV table')
+            suffix = '' if csv_table == 'table' else '_' + csv_table
+            filename = 'report_%s%s.csv' % (key, suffix)
+            columns = exports.get(csv_table, {}).get('columns')
+            response = make_response(make_csv_from_dicts(data[csv_table], columns))
             response.headers['Content-Type'] = 'application/csv'
             response.headers['Content-Disposition'] = six.text_type('attachment; filename=%s' % (filename))
             return response

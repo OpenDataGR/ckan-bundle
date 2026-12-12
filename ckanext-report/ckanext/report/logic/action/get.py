@@ -73,7 +73,7 @@ def report_data_get(context=None, data_dict=None):
 
     report = ReportRegistry.instance().get_report(id)
 
-    data, date = report.get_fresh_report(**options)
+    data, date = report.get_fresh_report(**dict(report.option_defaults, **options))
 
     data = report_lib.filter_report_data_by_package_show_access(data, context, report=report)
 

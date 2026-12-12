@@ -1,6 +1,20 @@
 {% extends "page.html" %}
 
+{% set is_external_resource_report = report_name == 'external-resource-hosts' %}
+
 {% block body_class %}report-page{% endblock %}
+
+{% block secondary %}
+  {% if not is_external_resource_report %}{{ super() }}{% endif %}
+{% endblock %}
+
+{% block primary %}
+  {% if is_external_resource_report %}
+    <div class="primary col-12" role="main">{{ self.primary_content() }}</div>
+  {% else %}
+    {{ super() }}
+  {% endif %}
+{% endblock %}
 
 {% block title %}
   {% if 'metadata' in report_name %}
@@ -43,7 +57,7 @@
 {% block primary_content_inner %}
   {% set type = 'asset' if h.check_ckan_version(min_version="2.9.0", max_version="3.0.0") else 'resource' %}
   {% include 'report/report_js_' ~ type ~ '.html' %}
-  <div class="dataset report-view-section">
+  <div class="dataset report-view-section" data-report="{{ report_name }}">
       <h1 class="report-title">
         {% if 'metadata' in report_name %}
           {{ gettext('Metadata Quality', domain='ckanext-qa') }}
@@ -74,6 +88,22 @@
           {{ report.description }}
         {% endif %}
       </p>
+      {% if is_external_resource_report and not organization %}
+        <div class="row g-3 mb-3 report-summary-totals">
+          {% for label, count in [
+            ('Διαφορετικά εξωτερικά domains/IP', data.domains|length),
+            ('Πόροι με εξωτερικό URL', data.table|sum(attribute='resource_count')),
+            ('Datasets με εξωτερικούς πόρους', data.table|sum(attribute='dataset_count'))
+          ] %}
+            <div class="col-12 col-md-4">
+              <dl class="card h-100 mb-0 px-2 py-3 text-center">
+                <dt class="fw-normal">{{ label }}</dt>
+                <dd class="order-first fs-3 fw-bold mb-1">{{ count }}</dd>
+              </dl>
+            </div>
+          {% endfor %}
+        </div>
+      {% endif %}
       <p>
           {{ _('Generated') }}: {{ h.report__render_datetime(report_date, '%d/%m/%Y %H:%M') }}
       </p>
@@ -104,10 +134,15 @@
         </form>
       {% endif %}
 
-      {% if are_some_results %}
+      {% if are_some_results or data.get('csv_tables') %}
+        {% set csv_label = data.get('csv_tables', {}).get('table', {}).get('label', 'CSV') %}
+        {% if is_external_resource_report and not organization %}
+          {# Older cached summaries contain an outdated button label. #}
+          {% set csv_label = 'CSV ανά οργανισμό' %}
+        {% endif %}
         <div class="pull-right">
             {{ _('Download') }}:
-            <a class="btn btn-primary" href="{{ h.report__relative_url_for(format='csv') }}">CSV</a>
+            <a class="btn btn-primary" href="{{ h.report__relative_url_for(format='csv') }}">{{ csv_label }}</a>
             <a class="btn btn-primary" href="{{ h.report__relative_url_for(format='json') }}">JSON</a>
         </div>
       {% endif %}
@@ -136,7 +171,8 @@
         {% else %}
           <p>{{ _('No results found.') }}</p>
         {% endif %}
-      {% else %}
+      {% endif %}
+      {% if are_some_results or data.get('csv_tables') %}
         <div class="pull-left">
           {% snippet report_template, table=data['table'], data=data, report_name=report_name, options=options, lib=lib %}
         </div>
@@ -251,6 +287,35 @@
       white-space: nowrap;
       padding: 10px 8px;
     }
+
+    .report-view-section[data-report="external-resource-hosts"] thead th {
+      border: 1px solid #667887;
+      border-bottom-width: 2px;
+    }
+
+    .report-sort-button {
+      width: 100%;
+      padding: 0;
+      border: 0;
+      background: transparent;
+      color: inherit;
+      font: inherit;
+      text-align: inherit;
+      cursor: pointer;
+    }
+
+    .report-sort-button:focus-visible {
+      outline: 2px solid currentColor;
+      outline-offset: 2px;
+    }
+
+    .report-sort-button span::after {
+      content: '↕';
+      margin-inline-start: 0.3em;
+    }
+
+    th[aria-sort="ascending"] .report-sort-button span::after { content: '↑'; }
+    th[aria-sort="descending"] .report-sort-button span::after { content: '↓'; }
     
     .report-view-section td {
       padding: 8px;
@@ -275,6 +340,43 @@
     .report-view-section .control-organization select {
       max-width: 100%;
       width: 100%;
+    }
+
+    .report-view-section[data-report="external-resource-hosts"] > form {
+      padding-bottom: 16px;
+    }
+
+    .report-view-section .report-domain-summary {
+      margin-top: 24px;
+    }
+
+    .report-domain-summary thead th {
+      white-space: normal;
+    }
+
+    .report-domain-summary th[scope="row"] {
+      min-width: 16ch;
+    }
+
+    .report-dataset-resources tbody th {
+      min-width: 10em;
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+
+    .report-dataset-resources thead th:nth-child(2) {
+      width: 7em;
+      white-space: normal;
+    }
+
+    .report-dataset-resources thead th:last-child {
+      width: 62%;
+    }
+
+    .report-dataset-resources details[open] ul {
+      min-width: 40em;
+      padding-inline-start: 1.25em;
+      overflow-wrap: anywhere;
     }
     
     /* Table wrapper: horizontal + vertical scrolling */

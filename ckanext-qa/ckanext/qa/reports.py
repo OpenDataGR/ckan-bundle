@@ -53,12 +53,6 @@ def _get_active_qa_for_packages(package_ids):
     return qa_by_package
 
 
-def _iter_qa_rows(qa_by_package):
-    for package_qa_rows in qa_by_package.values():
-        for qa_row in package_qa_rows:
-            yield qa_row
-
-
 def _calculate_mqa_dimension_totals(qa_rows):
     totals = {
         'total_findability': 0,
@@ -234,21 +228,70 @@ def openness_report(organization):
         return openness_for_organization(organization=organization)
 
 
+def _stars_and_scored(score_counts):
+    '''Σύνολο αστεριών και πλήθος βαθμολογημένων από score counts σε μορφή
+    JSON (jsonify_counter), όπου 'null' είναι τα μη βαθμολογημένα.'''
+    total_stars = 0
+    num_scored = 0
+    for score, count in score_counts.items():
+        if score == 'null':
+            continue
+        total_stars += int(float(score)) * count
+        num_scored += count
+    return total_stars, num_scored
+
+
+def _openness_index_row(organization_name, organization_title, score_counts):
+    total_stars, num_pkgs_scored = _stars_and_scored(score_counts)
+    average_stars = round(float(total_stars) / num_pkgs_scored, 1) \
+        if num_pkgs_scored else 0.0
+    row = OrderedDict((
+        ('organization_title', organization_title),
+        ('organization_name', organization_name),
+        ('total_stars', total_stars),
+        ('average_stars', average_stars),
+        ))
+    row.update(score_counts)
+    return row
+
+
+def _openness_index_sort_key(row):
+    return (-row['total_stars'], -row['average_stars'])
+
+
+def _openness_index_summary(total_score_counts, table):
+    total_stars, num_packages_scored = _stars_and_scored(total_score_counts)
+    average_stars = round(float(total_stars) / num_packages_scored, 1) \
+        if num_packages_scored else 0.0
+    return {'total_score_counts': dict(total_score_counts),
+            'num_packages_scored': num_packages_scored,
+            'num_packages': sum(total_score_counts.values()),
+            'average_stars': average_stars,
+            'total_organizations': len(table),
+            }
+
+
 def openness_index():
-    '''Returns the counts of 5 stars of openness for all organizations.'''
+    '''
+    Returns the counts of 5 stars of openness for all organizations.
+
+    Ο πίνακας μετρά μόνο τα δημόσια σύνολα· τα private μετρώνται χωριστά
+    (lib.ACCESS_COUNTS_KEY) και προστίθενται κατά την προβολή για όσους τα
+    βλέπουν.
+    '''
 
     context = {'model': model, 'session': model.Session, 'ignore_auth': True}
-    total_score_counts = Counter()
-    counts = {}
-    total_packages = 0
+    total_score_counts = {}
+    table = []
+    access_organizations = OrderedDict()
     # Get all the scores and build up the results by org
     orgs = add_progress_bar(model.Session.query(model.Group)
                             .filter(model.Group.type == 'organization')
                             .filter(model.Group.state == 'active').all())
     for org in orgs:
         scores = []
+        private_scores = OrderedDict()
         pkgs = _get_active_report_packages_for_org(org.id)
-        total_packages += len(pkgs)
 
         for pkg in pkgs:
             try:
@@ -256,53 +299,31 @@ def openness_index():
             except p.toolkit.ObjectNotFound:
                 log.warning('No QA info for package %s', pkg.name)
                 return
-            scores.append(qa['openness_score'])
-        score_counts = Counter(scores)
-        total_score_counts += score_counts
-        counts[org.name] = {
-            'organization_title': org.title,
-            'score_counts': score_counts,
+            labels = lib.private_package_labels(pkg)
+            if labels is None:
+                scores.append(qa['openness_score'])
+            else:
+                private_scores.setdefault(labels, []).append(qa['openness_score'])
+        score_counts = jsonify_counter(Counter(scores))
+        lib.add_counts(total_score_counts, score_counts)
+        if score_counts:  # Let's skip if there are no counts at all.
+            table.append(_openness_index_row(org.name, org.title, score_counts))
+        if private_scores:
+            access_organizations[org.name] = lib.access_counts_entry(
+                org.title, score_counts,
+                OrderedDict((labels, jsonify_counter(Counter(label_scores)))
+                            for labels, label_scores in private_scores.items()))
+
+    table.sort(key=_openness_index_sort_key)
+
+    data = {'table': table}
+    data.update(_openness_index_summary(total_score_counts, table))
+    if access_organizations:
+        data[lib.ACCESS_COUNTS_KEY] = {
+            'totals': total_score_counts,
+            'organizations': access_organizations,
         }
-
-    results = counts
-
-    table = []
-    for org_name, org_counts in results.items():
-        if not org_counts['score_counts']:  # Let's skip if there are no counts at all.
-            continue
-        total_stars = sum([k*v for k, v in org_counts['score_counts'].items() if k])
-        num_pkgs_scored = sum([v for k, v in org_counts['score_counts'].items()
-                              if k is not None])
-        average_stars = round(float(total_stars) / num_pkgs_scored, 1) \
-            if num_pkgs_scored else 0.0
-        row = OrderedDict((
-            ('organization_title', results[org_name]['organization_title']),
-            ('organization_name', org_name),
-            ('total_stars', total_stars),
-            ('average_stars', average_stars),
-            ))
-        row.update(jsonify_counter(org_counts['score_counts']))
-        table.append(row)
-
-    table.sort(key=lambda x: (-x['total_stars'],
-                              -x['average_stars']))
-
-    num_packages_scored = sum(
-        v for k, v in total_score_counts.items() if k is not None
-    )
-    total_stars = sum(
-        k * v for k, v in total_score_counts.items() if k is not None
-    )
-    average_stars = round(float(total_stars) / num_packages_scored, 1) \
-        if num_packages_scored else 0.0
-
-    return {'table': table,
-            'total_score_counts': jsonify_counter(total_score_counts),
-            'num_packages_scored': num_packages_scored,
-            'num_packages': total_packages,
-            'average_stars': average_stars,
-            'total_organizations': len(table),
-            }
+    return data
 
 
 def openness_for_organization(organization=None):
@@ -358,9 +379,15 @@ def openness_report_combinations():
 
 
 def openness_post_access_filter(data, context):
+    if lib.ACCESS_COUNTS_KEY in data:
+        return lib.merge_visible_private_counts(
+            data, context, _openness_index_row, _openness_index_summary,
+            sort_key=_openness_index_sort_key)
+
     table = data.get('table', [])
     if not table:
         data['score_counts'] = {}
+        data['total_stars'] = 0
         data['num_packages_scored'] = 0
         data['num_packages'] = 0
         data['average_stars'] = 0.0
@@ -392,6 +419,8 @@ def openness_post_access_filter(data, context):
         score_counts[key] = score_counts.get(key, 0) + 1
 
     data['score_counts'] = score_counts
+    # Χωρίς αυτό έμενε το σύνολο αστεριών και των κρυμμένων private συνόλων
+    data['total_stars'] = _stars_and_scored(score_counts)[0]
     data['num_packages_scored'] = num_packages_scored
     data['num_packages'] = len(table)
     data['average_stars'] = round(float(total_stars) / num_packages_scored, 1) \
@@ -447,16 +476,104 @@ def metadata_quality_report(organization):
         return metadata_quality_for_organization(organization=organization)
 
 
-def metadata_quality_index():
-    '''Returns the metadata quality metrics for all organizations.'''
-
+def _mqa_counts_for_packages(pkgs, qa_by_package):
+    '''Αθροιστικοί μετρητές MQA για ένα σύνολο πακέτων ενός οργανισμού.'''
     from ckanext.qa.model import aggregate_qa_for_a_dataset
 
-    counts = {}
-    total_packages_count = 0
-    total_mqa_score = 0
-    total_packages_with_mqa_score = 0
+    counts = {
+        'total_packages': len(pkgs),
+        'total_mqa_score': 0,
+        'packages_with_mqa_score': 0,
+        'total_findability': 0,
+        'total_accessibility': 0,
+        'total_interoperability': 0,
+        'total_reusability': 0,
+        'total_contextuality': 0,
+        'resources_with_mqa': 0
+    }
+    counts.update(_calculate_mqa_dimension_totals(
+        qa_row for pkg in pkgs for qa_row in qa_by_package.get(pkg.id, [])))
 
+    # Count metadata quality metrics for each package
+    for pkg in pkgs:
+        qa_objs = qa_by_package.get(pkg.id, [])
+        mqa_score = None
+
+        # If we have QA objects with MQA scores, use them
+        if qa_objs:
+            qa_dict = aggregate_qa_for_a_dataset(qa_objs)
+            mqa_score = qa_dict.get('mqa_score')
+            if mqa_score is not None:
+                log.info(f"Using stored MQA score for package {pkg.name}: {mqa_score}")
+
+        if mqa_score is None:
+            fallback_mqa_scores = _build_mqa_fallback_for_dataset_without_resources(pkg)
+            if fallback_mqa_scores:
+                mqa_score = fallback_mqa_scores.get('mqa_score')
+                if mqa_score is not None:
+                    _accumulate_mqa_dimension_totals_from_scores(counts, fallback_mqa_scores)
+                    log.info(f"Using fallback MQA score for dataset without resources {pkg.name}: {mqa_score}")
+
+        if mqa_score is not None:
+            counts['total_mqa_score'] += mqa_score
+            counts['packages_with_mqa_score'] += 1
+
+    return counts
+
+
+def _metadata_quality_index_row(organization_name, organization_title, quality_counts):
+    # Calculate overall quality score - only use MQA scores
+    if quality_counts.get('packages_with_mqa_score', 0) > 0:
+        overall_score = round(quality_counts['total_mqa_score'] / quality_counts['packages_with_mqa_score'], 1)
+        # Calculate average MQA dimension scores from the totals we collected
+        dimension_scores = _calculate_mqa_dimension_scores(quality_counts)
+    else:
+        # If no MQA scores are available, set overall score to None
+        overall_score = None
+        dimension_scores = _calculate_mqa_dimension_scores({})
+
+    return OrderedDict((
+        ('organization_title', organization_title),
+        ('organization_name', organization_name),
+        ('total_packages', quality_counts['total_packages']),
+        ('overall_score', overall_score),
+        ('mqa_findability_score', dimension_scores['mqa_findability_score']),
+        ('mqa_accessibility_score', dimension_scores['mqa_accessibility_score']),
+        ('mqa_interoperability_score', dimension_scores['mqa_interoperability_score']),
+        ('mqa_reusability_score', dimension_scores['mqa_reusability_score']),
+        ('mqa_contextuality_score', dimension_scores['mqa_contextuality_score'])
+    ))
+
+
+def _metadata_quality_index_sort_key(row):
+    # Sort by overall score (descending)
+    # Handle None values by placing them at the end
+    return float('-inf') if row['overall_score'] is None else -row['overall_score']
+
+
+def _metadata_quality_index_summary(totals, table):
+    packages_with_mqa_score = totals.get('packages_with_mqa_score', 0)
+    return {
+        'total_packages': totals.get('total_packages', 0),
+        'total_organizations': len(table),
+        'packages_with_mqa_score': packages_with_mqa_score,
+        'overall_score': round(totals.get('total_mqa_score', 0) / packages_with_mqa_score, 1)
+        if packages_with_mqa_score > 0 else None,
+    }
+
+
+def metadata_quality_index():
+    '''
+    Returns the metadata quality metrics for all organizations.
+
+    Ο πίνακας μετρά μόνο τα δημόσια σύνολα· τα private μετρώνται χωριστά
+    (lib.ACCESS_COUNTS_KEY) και προστίθενται κατά την προβολή για όσους τα
+    βλέπουν.
+    '''
+
+    totals = {}
+    table = []
+    access_organizations = OrderedDict()
 
     # Get all organizations
     orgs = add_progress_bar(model.Session.query(model.Group)
@@ -465,125 +582,46 @@ def metadata_quality_index():
 
     for org in orgs:
         pkgs = _get_active_report_packages_for_org(org.id)
-        pkg_ids = [pkg.id for pkg in pkgs]
-        qa_by_package = _get_active_qa_for_packages(pkg_ids)
-        total_packages_count += len(pkgs)
+        qa_by_package = _get_active_qa_for_packages([pkg.id for pkg in pkgs])
 
-        # Initialize counters for this organization
-        org_counts = {
-            'total_packages': len(pkgs),
-            'total_mqa_score': 0,
-            'packages_with_mqa_score': 0,
-            'total_findability': 0,
-            'total_accessibility': 0,
-            'total_interoperability': 0,
-            'total_reusability': 0,
-            'total_contextuality': 0,
-            'resources_with_mqa': 0
-        }
-        org_counts.update(
-            _calculate_mqa_dimension_totals(_iter_qa_rows(qa_by_package))
-        )
-
-        # Count metadata quality metrics for each package
+        public_pkgs = []
+        private_pkgs = OrderedDict()
         for pkg in pkgs:
-            qa_objs = qa_by_package.get(pkg.id, [])
-            mqa_score = None
+            labels = lib.private_package_labels(pkg)
+            if labels is None:
+                public_pkgs.append(pkg)
+            else:
+                private_pkgs.setdefault(labels, []).append(pkg)
 
-            # If we have QA objects with MQA scores, use them
-            if qa_objs:
-                qa_dict = aggregate_qa_for_a_dataset(qa_objs)
-                mqa_score = qa_dict.get('mqa_score')
-                if mqa_score is not None:
-                    log.info(f"Using stored MQA score for package {pkg.name}: {mqa_score}")
+        org_counts = _mqa_counts_for_packages(public_pkgs, qa_by_package)
+        lib.add_counts(totals, org_counts)
+        if private_pkgs:
+            access_organizations[org.name] = lib.access_counts_entry(
+                org.title, org_counts,
+                OrderedDict((labels, _mqa_counts_for_packages(label_pkgs, qa_by_package))
+                            for labels, label_pkgs in private_pkgs.items()))
 
-            if mqa_score is None:
-                fallback_mqa_scores = _build_mqa_fallback_for_dataset_without_resources(pkg)
-                if fallback_mqa_scores:
-                    mqa_score = fallback_mqa_scores.get('mqa_score')
-                    if mqa_score is not None:
-                        _accumulate_mqa_dimension_totals_from_scores(org_counts, fallback_mqa_scores)
-                        log.info(f"Using fallback MQA score for dataset without resources {pkg.name}: {mqa_score}")
-
-            if mqa_score is not None:
-                org_counts['total_mqa_score'] += mqa_score
-                org_counts['packages_with_mqa_score'] += 1
-
-        total_mqa_score += org_counts['total_mqa_score']
-        total_packages_with_mqa_score += org_counts['packages_with_mqa_score']
-
-        # Store organization counts
-        counts[org.name] = {
-            'organization_title': org.title,
-            'quality_counts': org_counts
-        }
-
-    results = counts
-
-    # Build the table for the report
-    table = []
-    for org_name, org_data in results.items():
-        quality_counts = org_data['quality_counts']
-        org_total_packages = quality_counts['total_packages']
-
-        if org_total_packages == 0:
+        if org_counts['total_packages'] == 0:
             continue
 
-        # Calculate overall quality score - only use MQA scores
-        if quality_counts.get('packages_with_mqa_score', 0) > 0:
-            overall_score = round(quality_counts['total_mqa_score'] / quality_counts['packages_with_mqa_score'], 1)
-            log.info(f"Using average MQA score for organization {org_name}: {overall_score} (from {quality_counts['packages_with_mqa_score']} packages)")
-
-            # Calculate average MQA dimension scores from the totals we collected
-            mqa_findability_score = None
-            mqa_accessibility_score = None
-            mqa_interoperability_score = None
-            mqa_reusability_score = None
-            mqa_contextuality_score = None
-
-            dimension_scores = _calculate_mqa_dimension_scores(quality_counts)
-            mqa_findability_score = dimension_scores['mqa_findability_score']
-            mqa_accessibility_score = dimension_scores['mqa_accessibility_score']
-            mqa_interoperability_score = dimension_scores['mqa_interoperability_score']
-            mqa_reusability_score = dimension_scores['mqa_reusability_score']
-            mqa_contextuality_score = dimension_scores['mqa_contextuality_score']
+        row = _metadata_quality_index_row(org.name, org.title, org_counts)
+        if row['overall_score'] is not None:
+            log.info(f"Using average MQA score for organization {org.name}: {row['overall_score']} (from {org_counts['packages_with_mqa_score']} packages)")
         else:
-            # If no MQA scores are available, set overall score to None
-            overall_score = None
-            mqa_findability_score = None
-            mqa_accessibility_score = None
-            mqa_interoperability_score = None
-            mqa_reusability_score = None
-            mqa_contextuality_score = None
-            log.info(f"No MQA scores available for organization {org_name}, setting overall score to None")
-
-
-        row = OrderedDict((
-            ('organization_title', org_data['organization_title']),
-            ('organization_name', org_name),
-            ('total_packages', org_total_packages),
-            ('overall_score', overall_score),
-            ('mqa_findability_score', mqa_findability_score),
-            ('mqa_accessibility_score', mqa_accessibility_score),
-            ('mqa_interoperability_score', mqa_interoperability_score),
-            ('mqa_reusability_score', mqa_reusability_score),
-            ('mqa_contextuality_score', mqa_contextuality_score)
-        ))
-
+            log.info(f"No MQA scores available for organization {org.name}, setting overall score to None")
         table.append(row)
 
-    # Sort by overall score (descending)
-    # Handle None values by placing them at the end
-    table.sort(key=lambda x: float('-inf') if x['overall_score'] is None else -x['overall_score'])
+    table.sort(key=_metadata_quality_index_sort_key)
 
-    return {
-        'table': table,
-        'total_packages': total_packages_count,
-        'total_organizations': len(table),
-        'packages_with_mqa_score': total_packages_with_mqa_score,
-        'overall_score': round(total_mqa_score / total_packages_with_mqa_score, 1)
-        if total_packages_with_mqa_score > 0 else None,
-    }
+    data = {'table': table}
+    data.update(_metadata_quality_index_summary(totals, table))
+    if access_organizations:
+        data[lib.ACCESS_COUNTS_KEY] = {
+            'totals': totals,
+            'organizations': access_organizations,
+        }
+    return data
+
 
 def metadata_quality_for_organization(organization=None):
     '''Returns the metadata quality metrics for a specific organization.'''
@@ -688,9 +726,17 @@ def metadata_quality_report_combinations():
 
 
 def metadata_quality_post_access_filter(data, context):
+    if lib.ACCESS_COUNTS_KEY in data:
+        return lib.merge_visible_private_counts(
+            data, context, _metadata_quality_index_row,
+            _metadata_quality_index_summary,
+            sort_key=_metadata_quality_index_sort_key)
+
     table = data.get('table', [])
     if not table:
         data['num_packages'] = 0
+        # Αλλιώς έμενε το πλήθος των κρυμμένων private με βαθμολογία MQA
+        data['packages_with_mqa_score'] = 0
         data['overall_score'] = None
         return data
 
