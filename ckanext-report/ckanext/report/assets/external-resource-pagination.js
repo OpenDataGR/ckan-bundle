@@ -6,6 +6,11 @@
   function paginate(container) {
     const region = container.querySelector('.table-responsive');
     const body = region.querySelector('tbody');
+    const head = region.querySelector('thead');
+    // Keep focused row links below the sticky header, even when its labels wrap.
+    new ResizeObserver(function () {
+      region.style.scrollPaddingTop = head.offsetHeight + 'px';
+    }).observe(head);
     const headers = Array.from(region.querySelectorAll('thead th[data-sort-type]'));
     const rows = Array.from(body.rows, function (row, index) {
       const values = headers.map(function (header) {
@@ -59,6 +64,7 @@
       const end = Math.min(start + size, rows.length);
       const totalPages = Math.ceil(rows.length / size);
       body.replaceChildren(...rows.slice(start, end).map(entry => entry.row));
+      region.scrollTop = 0;
 
       const noun = rows.length === 1 ? container.dataset.singular : container.dataset.plural;
       range.textContent = rows.length
@@ -120,7 +126,7 @@
       page = Number(button.dataset.page);
       render();
       region.focus({preventScroll: true});
-      if (region.getBoundingClientRect().top < 0) region.scrollIntoView({block: 'start'});
+      if (container.getBoundingClientRect().top < 0) container.scrollIntoView({block: 'start'});
     });
     render();
   }
