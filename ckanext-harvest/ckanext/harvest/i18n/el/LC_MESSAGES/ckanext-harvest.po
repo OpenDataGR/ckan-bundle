@@ -23,6 +23,30 @@ msgstr ""
 msgid "title"
 msgstr "τίτλος"
 
+#: ckanext/harvest/helpers.py:113
+msgid "Manual"
+msgstr "Χειροκίνητα"
+
+#: ckanext/harvest/helpers.py:114
+msgid "Monthly"
+msgstr "Μηνιαία"
+
+#: ckanext/harvest/helpers.py:115
+msgid "Weekly"
+msgstr "Εβδομαδιαία"
+
+#: ckanext/harvest/helpers.py:116
+msgid "Biweekly"
+msgstr "Κάθε 2 εβδομάδες"
+
+#: ckanext/harvest/helpers.py:117
+msgid "Daily"
+msgstr "Καθημερινά"
+
+#: ckanext/harvest/helpers.py:118
+msgid "Always"
+msgstr "Πάντα"
+
 #: ckanext/harvest/plugin.py:332 ckanext/harvest/plugin.py:342
 msgid "Frequency"
 msgstr "Συχνότητα"

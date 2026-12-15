@@ -38,6 +38,8 @@ def was_last_job_considered_error_free():
     return bool(HarvesterBase.last_error_free_job(job))
 
 
+@pytest.mark.ckan_config(
+    'ckan.plugins', 'harvest ckan_harvester test_harvester')
 @pytest.mark.usefixtures('with_plugins', 'clean_db', 'clean_index')
 class TestCkanHarvester(object):
 

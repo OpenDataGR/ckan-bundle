@@ -21,6 +21,30 @@ msgstr ""
 msgid "title"
 msgstr ""
 
+#: ckanext/harvest/helpers.py:113
+msgid "Manual"
+msgstr ""
+
+#: ckanext/harvest/helpers.py:114
+msgid "Monthly"
+msgstr ""
+
+#: ckanext/harvest/helpers.py:115
+msgid "Weekly"
+msgstr ""
+
+#: ckanext/harvest/helpers.py:116
+msgid "Biweekly"
+msgstr ""
+
+#: ckanext/harvest/helpers.py:117
+msgid "Daily"
+msgstr ""
+
+#: ckanext/harvest/helpers.py:118
+msgid "Always"
+msgstr ""
+
 #: ckanext/harvest/utils.py:490
 msgid "Not authorized to see this page"
 msgstr ""

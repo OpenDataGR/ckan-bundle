@@ -1,5 +1,7 @@
 {% extends "page.html" %}
 
+{% set facet_labels = h.harvest_source_facet_labels() %}
+
 {% block subtitle %}{{ _("Harvest sources") }}{% endblock %}
 
 
@@ -21,7 +23,7 @@
           'fields': c.fields_grouped,
           'search': c.search_facets,
           'titles': c.facet_titles,
-          'translated_fields': c.translated_fields,
+          'translated_fields': facet_labels,
           'remove_field': c.remove_field }
         %}
         {% set sorting = [
@@ -31,7 +33,10 @@
           (_('Last Modified'), 'metadata_modified desc'),
           (_('Popular'), 'views_recent desc') if g.tracking_enabled else (false, false) ]
         %}
-        {% snippet 'snippets/search_form.html', type='harvest', query=c.q, sorting=sorting, sorting_selected=c.sort_by_selected, count=c.page.item_count, facets=facets, show_empty=request.args, error=c.query_error, placeholder=_("Search harvest sources...") %}
+        {% snippet 'snippets/search_form.html', type='harvest', query=c.q, sorting=sorting,
+                   sorting_selected=c.sort_by_selected, count=c.page.item_count, facets=facets,
+                   fields=c.fields, show_empty=request.args, error=c.query_error,
+                   placeholder=_("Search harvest sources...") %}
 
         {{ h.snippet('snippets/source_list.html', sources=c.page.items, show_organization=true) }}
 
@@ -46,6 +51,11 @@
 
 {% block secondary_content %}
   {% for facet in c.facet_titles %}
-      {{ h.snippet('snippets/facet_list.html', title=c.facet_titles[facet], name=facet, alternative_url=h.url_for('{0}.search'.format(c.dataset_type))) }}
+      {% macro facet_label(item) -%}
+        {{ facet_labels.get((facet, item.name), item.display_name) }}
+      {%- endmacro %}
+      {{ h.snippet('snippets/facet_list.html', title=c.facet_titles[facet], name=facet,
+                   search_facets=c.search_facets, label_function=facet_label, hide_empty=true,
+                   alternative_url=h.url_for('{0}.search'.format(c.dataset_type))) }}
   {% endfor %}
 {% endblock %}

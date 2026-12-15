@@ -6,7 +6,7 @@ from ckan import plugins as p
 from ckan import model
 from ckantoolkit.tests import factories as ckan_factories, helpers
 from ckanext.harvest.tests import factories
-from ckantoolkit import ValidationError, get_action
+from ckantoolkit import NotAuthorized, ValidationError, get_action
 
 from ckanext.harvest.interfaces import IHarvester
 import ckanext.harvest.model as harvest_model
@@ -228,6 +228,29 @@ class TestHarvestSourceActionPatch(HarvestSourceFixtureMixin,
 @pytest.mark.usefixtures('with_plugins', 'clean_db', 'clean_queues')
 @pytest.mark.ckan_config('ckan.plugins', 'harvest test_action_harvester')
 class TestActions():
+    def test_action_and_auth_registries_are_independent(self):
+        plugin = p.get_plugin('harvest')
+        actions = plugin.get_actions()
+        auth = plugin.get_auth_functions()
+        assert actions is not auth
+        assert actions['harvest_source_patch'] is not auth['harvest_source_patch']
+        assert auth['harvest_log_list']({}, {}) == {'success': False}
+        assert 'harvest_abort_failed_jobs' not in auth
+
+    def test_anonymous_management_denied_before_processing(self):
+        with pytest.raises(NotAuthorized):
+            get_action('harvest_source_reindex')({'user': ''}, {'id': 'missing'})
+        with pytest.raises(NotAuthorized):
+            get_action('harvest_abort_failed_jobs')({'user': ''}, {'life_span': 3})
+
+    def test_reindex_preserves_caller_context(self):
+        source = factories.HarvestSource(**SOURCE_DICT.copy())
+        context = {'user': ckan_factories.Sysadmin()['name'], 'extras_as_string': True}
+        assert get_action('harvest_source_reindex')(context, {'id': source['id']})
+        assert not context.get('ignore_auth')
+        assert 'validate' not in context
+        assert context['extras_as_string'] is True
+
     def test_harvest_source_clear(self):
         source = factories.HarvestSourceObj(**SOURCE_DICT.copy())
         job = factories.HarvestJobObj(source=source)

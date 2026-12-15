@@ -1,4 +1,5 @@
 import pytest
+from bs4 import BeautifulSoup
 
 from ckantoolkit import url_for
 from ckantoolkit.tests import factories
@@ -17,6 +18,35 @@ class TestBlueprint():
 
         assert source1['title'] in response.body
         assert source2['title'] in response.body
+
+    def test_index_filters_by_harvest_frequency_and_type(self, app):
+        monthly = harvest_factories.HarvestSource(frequency='MONTHLY')
+        manual = harvest_factories.HarvestSource(frequency='MANUAL', source_type='ckan')
+
+        page = BeautifulSoup(app.get('/harvest').body, 'html.parser')
+        for field, value, label, match, other in [
+            ('frequency', 'MONTHLY', 'Monthly', monthly, manual),
+            ('source_type', 'ckan', 'CKAN', manual, monthly),
+        ]:
+            link = page.select_one(f'.nav-facet a[href*="{field}={value}"]')
+            assert link is not None
+            assert link.select_one('.item-label').get_text(strip=True) == label
+            response = app.get(link['href'])
+            assert match['title'] in response.body
+            assert other['title'] not in response.body
+            filtered = BeautifulSoup(response.body, 'html.parser')
+            assert filtered.select_one('.filtered').get_text(strip=True) == label
+            assert filtered.select_one(
+                f'.search-form input[type="hidden"][name="{field}"][value="{value}"]'
+            )
+
+        no_matches = app.get('/harvest?frequency=MONTHLY&source_type=ckan')
+        empty_page = BeautifulSoup(no_matches.body, 'html.parser')
+        assert not empty_page.select('.secondary .module-heading')
+        assert {tag.get_text(strip=True) for tag in empty_page.select('.filtered')} == {
+            'Monthly', 'CKAN'
+        }
+        assert len(empty_page.select('.filter-list .remove')) == 2
 
     def test_new_form_is_rendered(self, app):
 

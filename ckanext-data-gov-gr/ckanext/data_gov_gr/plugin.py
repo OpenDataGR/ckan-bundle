@@ -418,6 +418,15 @@ class DataGovGrPlugin(plugins.SingletonPlugin):
         ).set_description(
             "Restrict the dataset activity stream to sysadmins and organization admins."
         )
+        declaration.declare(
+            root.harvest_sources.management_mode,
+            auth.HARVEST_SOURCE_MANAGEMENT_MODE_SYSADMIN_ONLY,
+        ).set_validators(
+            "one_of(['sysadmin_only','ckan_default'])"
+        ).set_description(
+            "Who can create and manage harvest sources: sysadmin_only or "
+            "ckan_default. This is an ini-only authorization setting."
+        )
         declaration.declare(root.dataset.legislation.open, "").set_description(
             "Default applicable legislation URL for open datasets."
         )
@@ -1391,6 +1400,7 @@ class DataGovGrPlugin(plugins.SingletonPlugin):
             'organization_list_with_user_extras': auth.organization_list_with_user_extras_auth,
             'package_activity_list': auth.package_activity_list,
             'organization_activity_list': auth.organization_activity_list,
+            **auth.harvest_auth_functions(plugins.plugin_loaded('harvest')),
         }
 
     # IActions

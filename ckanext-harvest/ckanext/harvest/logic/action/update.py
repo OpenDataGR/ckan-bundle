@@ -199,12 +199,15 @@ def harvest_source_clear(context, data_dict):
     model.Session.execute(sa.text(sql))
 
     # Refresh the index for this source to update the status object
-    get_action("harvest_source_reindex")(context, {"id": harvest_source_id})
+    get_action("harvest_source_reindex")(
+        toolkit.fresh_context(context), {"id": harvest_source_id})
 
     return {"id": harvest_source_id}
 
 
 def harvest_abort_failed_jobs(context, data_dict):
+    # Έλεγχος πριν από την αναζήτηση jobs, ακόμα κι αν δεν ακυρωθεί κανένα.
+    check_access('harvest_job_abort', context, data_dict)
     session = context['session']
 
     try:
@@ -270,7 +273,8 @@ def harvest_abort_failed_jobs(context, data_dict):
             continue
         # if job is running too long, abort it
         if job.created < expire_date:
-            log.info(get_action('harvest_job_abort')(context, {'id': job.id}))
+            log.info(get_action('harvest_job_abort')(
+                toolkit.fresh_context(context), {'id': job.id}))
             aborted_counter += 1
         else:
             log.info('{} running less then {} days. Skipping...'.format(job.id, life_span))
@@ -381,7 +385,8 @@ def harvest_source_job_history_clear(context, data_dict):
     model.Session.execute(sa.text(sql))
 
     # Refresh the index for this source to update the status object
-    get_action('harvest_source_reindex')(context, {'id': harvest_source_id})
+    get_action('harvest_source_reindex')(
+        toolkit.fresh_context(context), {'id': harvest_source_id})
 
     return {'id': harvest_source_id}
 
@@ -668,10 +673,10 @@ def harvest_jobs_run(context, data_dict):
                     # Reindex the harvest source dataset so it has the latest
                     # status
                     get_action('harvest_source_reindex')(
-                        context, {'id': job_obj.source.id})
+                        toolkit.fresh_context(context), {'id': job_obj.source.id})
 
                     status = get_action('harvest_source_show_status')(
-                        context, {'id': job_obj.source.id})
+                        toolkit.fresh_context(context), {'id': job_obj.source.id})
 
                     notify_all = toolkit.asbool(config.get('ckan.harvest.status_mail.all'))
                     notify_errors = toolkit.asbool(config.get('ckan.harvest.status_mail.errored'))
@@ -924,8 +929,9 @@ def harvest_sources_reindex(context, data_dict):
 
     package_index = PackageSearchIndex()
 
-    reindex_context = {'defer_commit': True}
     for package in packages:
+        reindex_context = toolkit.fresh_context(context)
+        reindex_context['defer_commit'] = True
         get_action('harvest_source_reindex')(
             reindex_context, {'id': package.id})
 
@@ -939,19 +945,15 @@ def harvest_source_reindex(context, data_dict):
     '''Reindex a single harvest source'''
 
     harvest_source_id = logic.get_or_bust(data_dict, 'id')
+    check_access('harvest_source_reindex', context, data_dict)
 
     defer_commit = context.get('defer_commit', False)
 
-    if 'extras_as_string' in context:
-        del context['extras_as_string']
-    context.update({
-        'ignore_auth': True,
-        'validate': False,
-    })
-    package_dict = logic.get_action('harvest_source_show')(
-        dict(context, validate=False, use_cache=False),
-        {'id': harvest_source_id},
-    )
+    # Αυξημένη πρόσβαση μόνο για την εσωτερική ανάγνωση της πηγής.
+    show_context = toolkit.fresh_context(context)
+    show_context.update(ignore_auth=True, validate=False, use_cache=False)
+    package_dict = get_action('harvest_source_show')(
+        show_context, {'id': harvest_source_id})
     log.debug('Updating search index for harvest source: %s',
               package_dict.get('name') or harvest_source_id)
 

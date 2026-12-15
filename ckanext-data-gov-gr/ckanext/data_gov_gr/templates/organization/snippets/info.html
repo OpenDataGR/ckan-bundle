@@ -7,10 +7,6 @@
       <dt>{{ _('Followers') }}</dt>
       <dd>{{ h.SI_number_span(num_followers) }}</dd>
     </dl>
-    <dl>
-      <dt>{{ _('Datasets/APIs/Decisions') }}</dt>
-      <dd>{{ h.SI_number_span(organization.package_count) }}</dd>
-    </dl>
     {# Ίδια συνθήκη με το tab «Μέλη» στο organization/read_base.html· χωρίς δικαίωμα το member_count δείχνει 0 #}
     {% if h.check_access('group_show', {'id': organization.id, 'object_type': 'user'}) %}
       <dl>
@@ -18,5 +14,9 @@
         <dd>{{ h.member_count(organization.id) }}</dd>
       </dl>
     {% endif %}
+    <dl class="w-100">
+      <dt>{{ _('Datasets/APIs/Decisions') }}</dt>
+      <dd>{{ h.SI_number_span(organization.package_count) }}</dd>
+    </dl>
   </div>
 {% endblock %}

@@ -164,21 +164,49 @@ def _ensure_access_and_download_urls(data_dict: Dict[str, Any], current: Dict[st
             data_dict['download_url'] = final_access_url
 
 
-def _current_package_for_hvd_sync(context: Context, data_dict: Dict[str, Any]) -> Dict[str, Any] | None:
+def _current_package_for_update(context: Context, data_dict: DataDict) -> DataDict | None:
     package_id = data_dict.get('id') or data_dict.get('name')
     if _is_blank(package_id):
         return None
 
+    show_context = toolkit.fresh_context(context)
+    show_context['ignore_auth'] = True
+    form_save = context.get('save')
+    if form_save:
+        # Form edits must preserve the stored values even when Solr is stale.
+        show_context['use_cache'] = False
+
     try:
-        show_context = dict(context, ignore_auth=True)
-        show_context.pop('schema', None)
-        return toolkit.get_action('package_show')(
-            show_context,
-            {'id': package_id},
-        )
+        return toolkit.get_action('package_show')(show_context, {'id': package_id})
     except Exception as e:
+        if form_save:
+            # Continuing without the stored extras would silently delete them.
+            raise
         log.debug('Could not load current package for HVD legislation sync: %r', e)
         return None
+
+
+_HARVEST_EXTRAS = {'guid', 'uri', 'identifier', 'modified', 'wms_layer_name'}
+
+
+def _preserve_harvest_extras(data_dict: DataDict, current: DataDict) -> None:
+    """Keep the DCAT lookup key and source metadata omitted by the edit form."""
+    if current.get('type') != 'dataset':
+        return
+
+    stored = {e['key']: e['value'] for e in current.get('extras') or []}
+    if not stored.get('guid'):
+        return
+
+    extras = data_dict.setdefault('extras', [])
+    if not isinstance(extras, list):
+        return  # Leave malformed form data to CKAN's validators.
+    submitted = {e.get('key') for e in extras if isinstance(e, dict)}
+    extras.extend(
+        {'key': key, 'value': value}
+        for key, value in stored.items()
+        if key in _HARVEST_EXTRAS and key not in submitted
+    )
 
 
 def _drop_read_only_relationship_fields(data_dict: Dict[str, Any]) -> None:
@@ -227,12 +255,15 @@ def package_create(original_action, context, data_dict):
 def package_update(original_action, context, data_dict):
     """
     Συγχρονίζει την HVD εφαρμοστέα νομοθεσία στην ενημέρωση dataset/data-service.
+    Διατηρεί τα μεταδεδομένα συγκομιδής κατά την επεξεργασία από τη φόρμα.
     """
     _drop_read_only_relationship_fields(data_dict)
     hvd_category_form_present = bool(
         data_dict.pop(HVD_CATEGORY_FORM_PRESENT_FIELD, None)
     )
-    current_package = _current_package_for_hvd_sync(context, data_dict)
+    current_package = _current_package_for_update(context, data_dict)
+    if context.get('save') and current_package:
+        _preserve_harvest_extras(data_dict, current_package)
     sync_package_hvd_applicable_legislation(
         data_dict,
         current_package=current_package,

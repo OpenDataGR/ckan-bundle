@@ -1,4 +1,3 @@
-
 from ckan import logic
 from ckan import model
 import ckan.lib.helpers as h
@@ -109,9 +108,27 @@ def harvester_types():
 
 
 def harvest_frequencies():
-
-    return [{'text': p.toolkit._(f.title()), 'value': f}
+    # Keep the labels visible to gettext extraction.
+    labels = {
+        'MANUAL': p.toolkit._('Manual'),
+        'MONTHLY': p.toolkit._('Monthly'),
+        'WEEKLY': p.toolkit._('Weekly'),
+        'BIWEEKLY': p.toolkit._('Biweekly'),
+        'DAILY': p.toolkit._('Daily'),
+        'ALWAYS': p.toolkit._('Always'),
+    }
+    return [{'text': labels.get(f, f.title()), 'value': f}
             for f in UPDATE_FREQUENCIES]
+
+
+def harvest_source_facet_labels():
+    """Label available and selected filters, even when the search has no hits."""
+    labels = {}
+    for field, options in (('frequency', harvest_frequencies()),
+                           ('source_type', harvester_types())):
+        for option in options:
+            labels[field, option['value']] = option['text']
+    return labels
 
 
 def link_for_harvest_object(id=None, guid=None, text=None):

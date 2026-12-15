@@ -137,3 +137,9 @@ def harvesters_info_show(context, data_dict):
 def harvest_get_notifications_recipients(context, data_dict):
     # Only sysadmins can access this
     return {'success': False}
+
+
+def harvest_log_list(context, data_dict):
+    # Μόνο sysadmins, όπως λειτουργούσε στην πράξη: η action κάνει
+    # check_access('harvest_log_list') αλλά δεν υπήρχε auth function.
+    return {'success': False}

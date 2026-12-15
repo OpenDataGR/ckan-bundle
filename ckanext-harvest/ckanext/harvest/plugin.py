@@ -2,10 +2,12 @@
 
 import os
 import json
+from importlib import import_module
 from logging import getLogger
 
 from collections import OrderedDict
 
+from ckan import authz
 from ckan import logic
 from ckan import model
 import ckan.plugins as p
@@ -294,20 +296,12 @@ class Harvest(p.SingletonPlugin, DefaultDatasetForm, DefaultTranslation):
     # IActions
 
     def get_actions(self):
-
-        module_root = 'ckanext.harvest.logic.action'
-        action_functions = _get_logic_functions(module_root)
-
-        return action_functions
+        return _get_logic_functions('ckanext.harvest.logic.action')
 
     # IAuthFunctions
 
     def get_auth_functions(self):
-
-        module_root = 'ckanext.harvest.logic.auth'
-        auth_functions = _get_logic_functions(module_root)
-
-        return auth_functions
+        return _get_logic_functions('ckanext.harvest.logic.auth')
 
     # ITemplateHelpers
 
@@ -319,6 +313,7 @@ class Harvest(p.SingletonPlugin, DefaultDatasetForm, DefaultTranslation):
                 'harvesters_info': harvest_helpers.harvesters_info,
                 'harvester_types': harvest_helpers.harvester_types,
                 'harvest_frequencies': harvest_helpers.harvest_frequencies,
+                'harvest_source_facet_labels': harvest_helpers.harvest_source_facet_labels,
                 'link_for_harvest_object': harvest_helpers.link_for_harvest_object,
                 'harvest_source_extra_fields': harvest_helpers.harvest_source_extra_fields,
                 'get_harvest_source': harvest_helpers.get_harvest_source,
@@ -329,8 +324,8 @@ class Harvest(p.SingletonPlugin, DefaultDatasetForm, DefaultTranslation):
         if package_type != 'harvest':
             return facets_dict
 
-        return OrderedDict([('frequency', p.toolkit._('Frequency')),
-                            ('source_type', p.toolkit._('Type')),
+        return OrderedDict([('frequency', p.toolkit._('Update frequency')),
+                            ('source_type', p.toolkit._('Source type')),
                             ])
 
     def organization_facets(self, facets_dict, organization_type, package_type):
@@ -343,20 +338,13 @@ class Harvest(p.SingletonPlugin, DefaultDatasetForm, DefaultTranslation):
                             ])
 
 
-def _get_logic_functions(module_root, logic_functions={}):
-
+def _get_logic_functions(module_root):
+    # Νέο dict σε κάθε κλήση: τα registries των actions και των auth
+    # functions μένουν χωριστά, ακόμα και για ίδια ονόματα.
+    logic_functions = {}
     for module_name in ['get', 'create', 'update', 'patch', 'delete']:
-        module_path = '%s.%s' % (module_root, module_name,)
-
-        module = __import__(module_path)
-
-        for part in module_path.split('.')[1:]:
-            module = getattr(module, part)
-
-        for key, value in module.__dict__.items():
-            if not key.startswith('_') and (hasattr(value, '__call__')
-                                            and (value.__module__ == module_path)):
-                logic_functions[key] = value
+        module = import_module(f'{module_root}.{module_name}')
+        logic_functions.update(authz.get_local_functions(module))
 
     return logic_functions
 
