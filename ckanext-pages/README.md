@@ -51,6 +51,21 @@ ckanext.pages.group = True
 
 These options are False by default.
 
+On organization pages, CSS from `<style>` blocks is scoped to the article
+when the page is displayed, including styles in a pasted document's `<head>`.
+Leading `body`, `html` and `:root` selectors target the article container.
+For example, `html body table` becomes `:scope table` and `body.dark p`
+becomes `:scope.dark p`. The container keeps the `class`, `style`, `lang`
+and `dir` attributes from the pasted document's `html` and `body` elements.
+Wide tables can scroll horizontally within the article.
+
+Browsers without CSS `@scope` support ignore the scoped rules. External
+stylesheets, imports and global CSS definitions are omitted. The editor
+keeps the original source. Scripts and styles keep their order, including
+those in the document head. CSS inside `<noscript>` stays scoped to the
+article when JavaScript is disabled. Only allow trusted authors to use HTML,
+as CSS scoping does not restrict scripts.
+
 
 This module also gives you a quick way to remove default elements from the CKAN menu and you may need todo this
 in order for you to have space for the new items you add.  These options are:
@@ -164,7 +179,9 @@ Configure your [plugin assets](https://docs.ckan.org/en/2.9/theming/webassets.ht
 
 ## Dependencies
 
-* lxml (optional, only used for injecting resource views into pages)
+* `html5lib>=1.1,<2`
+* `lxml`
+* `tinycss2>=1.1,<2`
 
 
 ## License

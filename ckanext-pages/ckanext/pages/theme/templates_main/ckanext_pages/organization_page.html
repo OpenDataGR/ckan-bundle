@@ -2,6 +2,11 @@
 
 {% block subtitle %}{{ _('Pages') }} - {{ c.group_dict.display_name }}{% endblock %}
 
+{% block styles %}
+  {{ super() }}
+  {% asset 'pages/organization-content-css' %}
+{% endblock %}
+
 {% block primary_content_inner %}
     {% if h.check_access('ckanext_org_pages_update', {'id': c.page.id}) %}
       {% if h.ckan_version().split('.')[1] | int >= 9 %}
@@ -12,14 +17,9 @@
     {% endif %}
   <h1 class="page-heading">{{ c.page.title }}</h1>
   {% if c.page.content %}
-    {% set editor = h.pages_get_wysiwyg_editor() %}
-    {% if editor %}
-      <div>
-          {{c.page.content|safe}}
-      </div>
-    {% else %}
-      {{ h.render_content(c.page.content) }}
-    {% endif %}
+    <div class="ckanext-pages-org-content">
+      {{ h.pages_render_organization_content(c.page.content) }}
+    </div>
   {% else %}
     <p class="empty">{{ _('This page currently has no content') }}</p>
   {% endif %}

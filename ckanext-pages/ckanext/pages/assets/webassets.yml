@@ -46,3 +46,7 @@ index-css:
   contents:
     - css/pages.css
 
+organization-content-css:
+  output: ckanext-pages/%(version)s_organization-content.css
+  contents:
+    - css/organization-content.css

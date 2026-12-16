@@ -49,6 +49,9 @@ setup(
     },
     zip_safe=False,
     install_requires=[
+        'html5lib>=1.1,<2',
+        'lxml',
+        'tinycss2>=1.1,<2',
     ],
     entry_points="""
         [ckan.plugins]

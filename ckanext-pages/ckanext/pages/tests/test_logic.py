@@ -5,6 +5,7 @@ try:
 except ImportError:
     import mock
 import pytest
+from lxml import html
 from collections import OrderedDict
 import datetime
 
@@ -189,6 +190,111 @@ class TestPages():
         response = app.get(url, status=200, extra_environ=env)
         assert '<h1 class="page-heading page-list-header">Pages</h1>' in response.body
         assert 'Add page</a>' in response.body
+
+    @pytest.mark.ckan_config('ckanext.pages.organization', True)
+    @pytest.mark.ckan_config('ckanext.pages.editor', 'ckeditor')
+    def test_organization_ckeditor_isolates_new_and_existing_pages(self, app):
+        user = factories.Sysadmin()
+        env = {'REMOTE_USER': user['name'].encode('ascii')}
+        org = factories.Organization()
+        new_url = toolkit.url_for('pages.organization_pages_new', id=org['name'])
+        response = app.get(new_url, status=200, extra_environ=env)
+        field = html.fromstring(response.body).get_element_by_id('field-content-ck')
+        assert field.get('data-module-isolate') == 'true'
+
+        content = '<style>body {max-width: 980px;}</style><p>MeteoKav</p>'
+        app.post(new_url, params={
+            'title': 'Weather', 'name': 'weather', 'content': content, 'private': False,
+        }, extra_environ=env)
+        edit_url = toolkit.url_for('pages.organization_pages_edit', id=org['name'], page='weather')
+        response = app.get(edit_url, status=200, extra_environ=env)
+        field = html.fromstring(response.body).get_element_by_id('field-content-ck')
+        assert field.get('data-module-isolate') == 'true'
+        assert field.value.strip() == content
+        assert '<style>body {max-width: 980px;}</style>' not in response.body
+
+    @pytest.mark.ckan_config('ckanext.pages.group', True)
+    @pytest.mark.ckan_config('ckanext.pages.editor', 'ckeditor')
+    def test_other_page_forms_keep_default_ckeditor(self, app):
+        user = factories.Sysadmin()
+        env = {'REMOTE_USER': user['name'].encode('ascii')}
+        group = factories.Group()
+        for url in (toolkit.url_for('pages.new'), toolkit.url_for('pages.blog_new'),
+                    toolkit.url_for('pages.group_pages_new', id=group['name'])):
+            response = app.get(url, status=200, extra_environ=env)
+            field = html.fromstring(response.body).get_element_by_id('field-content-ck')
+            assert field.get('data-module') == 'ckedit'
+            assert 'data-module-isolate' not in field.attrib
+
+    @pytest.mark.ckan_config('ckanext.pages.organization', True)
+    @pytest.mark.ckan_config('ckanext.pages.editor', 'ckeditor')
+    def test_organization_styles_are_scoped_only_on_display(self, app):
+        user = factories.Sysadmin()
+        org = factories.Organization()
+        content = (
+            '<script type="application/json" id="chart-data">[1,2]</script>'
+            '<style>body {max-width: 980px;} td {padding: 1em;}</style>'
+            '<table><tr><td>Quality flags</td></tr></table>'
+        )
+        helpers.call_action(
+            'ckanext_org_pages_update', {'user': user['name']},
+            org_id=org['id'], name='weather', title='Weather',
+            content=content, private=False,
+        )
+
+        url = toolkit.url_for('pages.organization_pages_show',
+                              id=org['name'], page='weather')
+        response = app.get(url, status=200)
+        assert '<script type="application/json" id="chart-data">[1,2]</script>' in response.body
+        assert '@scope (.ckanext-pages-org-article)' in response.body
+        assert ':scope {max-width: 980px;}' in response.body
+        assert '<td>Quality flags</td>' in response.body
+        assert 'body {max-width: 980px;}' not in response.body
+        saved = helpers.call_action(
+            'ckanext_pages_show', {'user': user['name']},
+            org_id=org['id'], page='weather',
+        )
+        assert saved['content'] == content
+
+    @pytest.mark.ckan_config('ckanext.pages.organization', True)
+    @pytest.mark.ckan_config('ckanext.pages.editor', '')
+    @pytest.mark.ckan_config('ckanext.pages.allow_html', False)
+    def test_organization_markdown_keeps_html_disabled(self, app):
+        user = factories.Sysadmin()
+        org = factories.Organization()
+        helpers.call_action(
+            'ckanext_org_pages_update', {'user': user['name']},
+            org_id=org['id'], name='forecast', title='Forecast',
+            content='**Forecast**\n\n<a href="/weather">Weather</a>',
+            private=False,
+        )
+
+        url = toolkit.url_for('pages.organization_pages_show',
+                              id=org['name'], page='forecast')
+        response = app.get(url, status=200)
+        assert '<strong>Forecast</strong>' in response.body
+        assert 'Weather' in response.body
+        assert '<a href="/weather">' not in response.body
+
+    @pytest.mark.ckan_config('ckanext.pages.organization', True)
+    @pytest.mark.ckan_config('ckanext.pages.editor', '')
+    @pytest.mark.ckan_config('ckanext.pages.allow_html', True)
+    def test_organization_markdown_scopes_allowed_html(self, app):
+        user = factories.Sysadmin()
+        org = factories.Organization()
+        helpers.call_action(
+            'ckanext_org_pages_update', {'user': user['name']},
+            org_id=org['id'], name='forecast', title='Forecast',
+            content='**Forecast**\n\n<style>body strong {color: navy}</style>',
+            private=False,
+        )
+
+        url = toolkit.url_for('pages.organization_pages_show',
+                              id=org['name'], page='forecast')
+        response = app.get(url, status=200)
+        assert '<strong>Forecast</strong>' in response.body
+        assert '@scope (.ckanext-pages-org-article)' in response.body
+        assert ':scope strong {color: navy}' in response.body
 
     def test_group_pages_index(self, app):
         user = factories.Sysadmin()

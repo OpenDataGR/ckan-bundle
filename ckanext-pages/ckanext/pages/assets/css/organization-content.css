@@ -1,0 +1,15 @@
+.ckanext-pages-org-content {
+  contain: paint;
+  overflow-x: auto;
+  /* Keep words in the table's minimum width while wrapping long URLs. */
+  overflow-wrap: break-word;
+}
+
+.ckanext-pages-org-content :where(img, video, iframe) {
+  max-width: 100%;
+}
+
+.ckanext-pages-org-content :where(img, video) {
+  height: auto;
+  object-fit: contain;
+}

@@ -12,6 +12,7 @@ from ckan.lib.helpers import build_nav_main as core_build_nav_main
 from ckanext.pages import actions
 from ckanext.pages import auth
 from ckanext.pages import blueprint
+from ckanext.pages.organization_content import scope_organization_html
 
 from ckan.lib.plugins import DefaultTranslation
 
@@ -70,6 +71,12 @@ def get_wysiwyg_editor():
     return tk.config.get('ckanext.pages.editor', '')
 
 
+def render_organization_content(content):
+    if not get_wysiwyg_editor():
+        content = render_content(content)
+    return tk.literal(scope_organization_html(content))
+
+
 def get_recent_blog_posts(number=5, exclude=None):
     blog_list = tk.get_action('ckanext_pages_list')(
         None, {'order_publish_date': True, 'private': False,
@@ -121,6 +128,7 @@ class PagesPlugin(PagesPluginBase):
         return {
             'build_nav_main': build_pages_nav_main,
             'render_content': render_content,
+            'pages_render_organization_content': render_organization_content,
             'pages_get_wysiwyg_editor': get_wysiwyg_editor,
             'get_recent_blog_posts': get_recent_blog_posts,
         }

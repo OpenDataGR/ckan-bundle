@@ -1,7 +1,15 @@
 this.ckan.module('ckedit', function (jQuery, _) {
+  function withEditingArea(plugins, area) {
+    // CKEditor accepts both comma-separated strings and arrays.
+    return String(plugins || '').replace(/\s/g, '').split(',').filter(function (name) {
+      return name && name !== 'divarea' && name !== 'wysiwygarea';
+    }).concat(area).join(',');
+  }
+
   return {
     options: {
-      site_url: ""
+      site_url: "",
+      isolate: false
     },
 
     initialize: function () {
@@ -52,7 +60,13 @@ this.ckan.module('ckedit', function (jQuery, _) {
         $.extend(config, window.ckan.pages.override_config);
       }
 
-      var editor = $(this.el).ckeditor(config);
+      // Keep article CSS inside the editor iframe, even with custom plugin lists.
+      if (this.options.isolate) {
+        config.extraPlugins = withEditingArea(config.extraPlugins, 'wysiwygarea');
+        config.removePlugins = withEditingArea(config.removePlugins, 'divarea');
+      }
+
+      $(this.el).ckeditor(config);
     },
   }
 });
