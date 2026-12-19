@@ -158,90 +158,44 @@ class AtticaOpenDataHarvester(CKANHarvester):
 
     # ##################################################################################################################
 
+    def _uses_remote_orgs(self, obj):
+        # Η Attica χρησιμοποιεί πάντα τον οργανισμό της τοπικής πηγής.
+        return False
+
     def _create_or_update_package(self, package_dict, harvest_object, package_dict_form='package_show'):
-        """
-        Override της parent μεθόδου για να αποφύγουμε το deprecated REST API
-        """
-
+        context = {'model': model, 'session': Session, 'user': self._get_user_name(),
+                   'ignore_auth': True, 'defer_commit': True}
         try:
-            user_name = self._get_user_name()
-            context = {
-                'model': model,
-                'session': Session,
-                'user': user_name,
-                'ignore_auth': True,
-            }
-
-            # Check if package exists
             try:
-                existing_package_dict = self._find_existing_package(package_dict)
-
-                # In case name has been modified when first importing
-                package_dict['name'] = existing_package_dict['name']
-
-                # Check modified date
-                if 'metadata_modified' not in package_dict or \
-                        package_dict['metadata_modified'] > existing_package_dict.get('metadata_modified'):
-                    log.info(f'Package with GUID {harvest_object.guid} exists and needs to be updated')
-
-                    # Update package
-                    context.update({'id': package_dict['id']})
-                    package_dict.setdefault('name', existing_package_dict['name'])
-
-                    # Always use package_update (modern API)
-                    new_package = p.toolkit.get_action('package_update')(context, package_dict)
-                else:
-                    log.info(f'No changes to package with GUID {harvest_object.guid}, skipping...')
-                    return 'unchanged'
-
-                # Flag the other objects linking to this package as not current anymore
-                Session.query(HarvestObject).filter(
-                    HarvestObject.package_id == new_package["id"]).update(
-                    {"current": False})
-
-                # Flag this as the current harvest object
-                harvest_object.package_id = new_package['id']
-                harvest_object.current = True
-                harvest_object.save()
-
+                existing = self._find_existing_package(package_dict, harvest_object)
             except p.toolkit.ObjectNotFound:
-                # Package needs to be created
+                existing = None
 
-                # Get rid of auth audit on the context
-                context.pop('__auth_audit', None)
+            if existing:
+                if (existing.get('state') != 'deleted' and 'metadata_modified' in package_dict and
+                        package_dict['metadata_modified'] <= existing.get('metadata_modified')):
+                    Session.rollback()
+                    return 'unchanged'
+                package_dict['id'] = context['id'] = existing['id']
+                package_dict['name'] = existing['name']
+                action = 'package_update'
+            else:
+                self._assert_package_id_available(package_dict.get('id'), harvest_object)
+                package_dict['name'] = self._gen_new_name(
+                    package_dict.get('name') or package_dict['title'])
+                action = 'package_create'
 
-                # Set name for new package to prevent name conflict
-                if package_dict.get('name', None):
-                    package_dict['name'] = self._gen_new_name(package_dict['name'])
-                else:
-                    package_dict['name'] = self._gen_new_name(package_dict['title'])
-
-                log.info(f'Package with GUID {harvest_object.guid} does not exist, creating it')
-
-                # ΜΗΝ ορίζουμε harvest_object.package_id εδώ!
-                # harvest_object.current = True  # Θα το ορίσουμε μετά
-                # harvest_object.package_id = package_dict['id']  # ΑΥΤΟ προκαλεί θέμα!
-
-                # Create the package ΠΡΩΤΑ
-                new_package = p.toolkit.get_action('package_create')(context, package_dict)
-
-                # ΤΩΡα ορίζουμε το harvest object με το σωστό package ID
-                harvest_object.package_id = new_package['id']
-                harvest_object.current = True
-                harvest_object.save()
-
+            # Κλείδωμα μετά τον έλεγχο «δεν άλλαξε», ακριβώς πριν από την εγγραφή.
+            self._prepare_package_write(harvest_object, package_dict, existing)
+            package = p.toolkit.get_action(action)(context, package_dict)
+            self._mark_harvest_object_current(harvest_object, package['id'])
             Session.commit()
             return True
-
-        except p.toolkit.ValidationError as e:
-            log.exception(e)
-            self._save_object_error(f'Invalid package with GUID {harvest_object.guid}: {e.error_dict}',
-                                    harvest_object, 'Import')
         except Exception as e:
-            log.exception(e)
-            self._save_object_error(f'{str(e)}', harvest_object, 'Import')
-
-        return None
+            Session.rollback()
+            log.exception('Import failed for Attica guid %s', harvest_object.guid)
+            self._save_object_error(str(e), harvest_object, 'Import')
+            return False
 
     # ##################################################################################################################
 
@@ -428,19 +382,6 @@ class AtticaOpenDataHarvester(CKANHarvester):
                 dataset_data,
                 source_config=source_config,
             )
-            # Ορίζουμε τον οργανισμό από το harvest source
-            # Ορίζουμε τον οργανισμό από το harvest source package
-            try:
-                source_pkg = model.Package.get(harvest_object.job.source.id)
-                if source_pkg and source_pkg.owner_org:
-                    package_dict['owner_org'] = source_pkg.owner_org
-                    log.info(f'Set owner_org from source package: {source_pkg.owner_org}')
-                else:
-                    log.warning("No organization set for harvest source")
-            except Exception as e:
-                log.warning(f'Could not get owner_org from harvest source: {str(e)}')
-
-            # Import using parent class method
             return self._create_or_update_package(package_dict, harvest_object)
 
         except Exception as e:

@@ -1,6 +1,7 @@
 import json
 import datetime
 import pytest
+from freezegun import freeze_time
 
 from ckan import plugins as p
 from ckan import model
@@ -9,6 +10,7 @@ from ckanext.harvest.tests import factories
 from ckantoolkit import NotAuthorized, ValidationError, get_action
 
 from ckanext.harvest.interfaces import IHarvester
+from ckanext.harvest.logic.action.update import _calculate_next_run
 import ckanext.harvest.model as harvest_model
 
 
@@ -225,9 +227,47 @@ class TestHarvestSourceActionPatch(HarvestSourceFixtureMixin,
         assert source.type == source_dict['source_type']
 
 
+@pytest.mark.parametrize('frequency, now_utc, expected_utc', [
+    ('DAILY', '2026-12-18 18:15:00', '2026-12-19 16:00:00'),
+    ('DAILY', '2026-03-28 09:12:34.567', '2026-03-29 15:00:00'),
+    ('WEEKLY', '2026-10-18 17:30:00', '2026-10-25 16:00:00'),
+    ('BIWEEKLY', '2026-06-01 22:30:00', '2026-06-16 15:00:00'),
+    ('MONTHLY', '2026-12-20 08:30:00', '2027-01-20 16:00:00'),
+    ('MONTHLY', '2028-02-10 11:15:00', '2028-03-10 16:00:00'),
+])
+def test_next_run_at_1800_athens_time(frequency, now_utc, expected_utc):
+    with freeze_time(now_utc):
+        assert _calculate_next_run(frequency) == datetime.datetime.fromisoformat(expected_utc)
+
+
+def test_always_runs_immediately():
+    with freeze_time('2026-06-01 09:12:34.567'):
+        assert _calculate_next_run('ALWAYS') == datetime.datetime(2026, 6, 1, 9, 12, 34, 567000)
+
+
 @pytest.mark.usefixtures('with_plugins', 'clean_db', 'clean_queues')
 @pytest.mark.ckan_config('ckan.plugins', 'harvest test_action_harvester')
 class TestActions():
+
+    @pytest.mark.parametrize('frequency, scheduled_utc, next_utc', [
+        ('WEEKLY', datetime.datetime(2026, 12, 21, 12, 30), datetime.datetime(2026, 12, 28, 16)),
+        ('DAILY', datetime.datetime(2026, 3, 28, 16), datetime.datetime(2026, 3, 29, 15)),
+    ])
+    def test_scheduled_job_keeps_existing_run_then_reschedules_at_1800(self, frequency, scheduled_utc, next_utc):
+        source = factories.HarvestSourceObj(**dict(SOURCE_DICT, frequency=frequency))
+        source.next_run = scheduled_utc
+        source.save()
+
+        with freeze_time(scheduled_utc - datetime.timedelta(seconds=1)):
+            helpers.call_action('harvest_jobs_run')
+            assert source.get_jobs() == []
+            assert source.next_run == scheduled_utc
+
+        with freeze_time(scheduled_utc):
+            helpers.call_action('harvest_jobs_run')
+            assert len(source.get_jobs(status='Running')) == 1
+            assert source.next_run == next_utc
+
     def test_action_and_auth_registries_are_independent(self):
         plugin = p.get_plugin('harvest')
         actions = plugin.get_actions()

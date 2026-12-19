@@ -28,6 +28,10 @@ from ckanext.harvest.logic.schema import unicode_safe
 log = logging.getLogger(__name__)
 
 
+class HarvestPackageOwnershipError(p.toolkit.NotAuthorized):
+    """Raised when a harvested dataset cannot be mapped to a trusted package."""
+
+
 class HarvesterBase(SingletonPlugin):
     '''
     Generic base class for harvesters, providing a number of useful functions.
@@ -176,7 +180,7 @@ class HarvesterBase(SingletonPlugin):
         # Check if 'harvest' user exists and if is a sysadmin
         try:
             user_harvest = p.toolkit.get_action('user_show')(
-                context, {'id': 'harvest'})
+                p.toolkit.fresh_context(context), {'id': 'harvest'})
             if user_harvest['sysadmin']:
                 self._user_name = 'harvest'
                 return self._user_name
@@ -184,7 +188,8 @@ class HarvesterBase(SingletonPlugin):
             pass
 
         context['defer_commit'] = True  # See ckan/ckan#1714
-        self._site_user = p.toolkit.get_action('get_site_user')(context, {})
+        self._site_user = p.toolkit.get_action('get_site_user')(
+            p.toolkit.fresh_context(context), {})
         self._user_name = self._site_user['name']
 
         return self._user_name
@@ -238,9 +243,9 @@ class HarvesterBase(SingletonPlugin):
            * 'tags' is a list of dicts
                 e.g. [{'name': 'large-river'}, {'name': 'flood'}]
 
-        Note that the package_dict must contain an id, which will be used to
-        check if the package needs to be created or updated (use the remote
-        dataset id).
+        Note that the package_dict must contain the remote dataset id.  It may
+        be retained when creating a new package, but an existing package is
+        selected only through this source and GUID's HarvestObject history.
 
         If the remote server provides the modification date of the remote
         package, add it to package_dict['metadata_modified'].
@@ -276,6 +281,7 @@ class HarvesterBase(SingletonPlugin):
                 'session': Session,
                 'user': user_name,
                 'api_version': api_version,
+                'defer_commit': True,
                 'schema': schema,
                 'ignore_auth': True,
             }
@@ -284,51 +290,30 @@ class HarvesterBase(SingletonPlugin):
                 tags = package_dict.get('tags', [])
                 package_dict['tags'] = self._clean_tags(tags)
 
-            # Check if package exists
             try:
-                # _find_existing_package can be overridden if necessary
-                existing_package_dict = self._find_existing_package(package_dict)
+                existing = self._find_existing_package(package_dict, harvest_object)
+            except p.toolkit.ObjectNotFound:
+                existing = None
 
-                # In case name has been modified when first importing. See issue #101.
-                package_dict['name'] = existing_package_dict['name']
-
-                # Check modified date
-                if 'metadata_modified' not in package_dict or \
-                   package_dict['metadata_modified'] > existing_package_dict.get('metadata_modified'):
-                    log.info('Package with GUID %s exists and needs to be updated' % harvest_object.guid)
-                    # Update package
-                    context.update({'id': package_dict['id']})
-                    package_dict.setdefault('name',
-                                            existing_package_dict['name'])
-
-                    for field in p.toolkit.aslist(config.get('ckan.harvest.not_overwrite_fields')):
-                        if field in existing_package_dict:
-                            package_dict[field] = existing_package_dict[field]
-                    new_package = p.toolkit.get_action(
-                        'package_update' if package_dict_form == 'package_show'
-                        else 'package_update_rest')(context, package_dict)
-
-                else:
-                    log.info('No changes to package with GUID %s, skipping...' % harvest_object.guid)
-                    # NB harvest_object.current/package_id are not set
+            if existing:
+                if (existing.get('state') != model.State.DELETED and
+                        'metadata_modified' in package_dict and
+                        package_dict['metadata_modified'] <= existing.get('metadata_modified')):
+                    Session.rollback()
                     return 'unchanged'
 
-                # Flag the other objects linking to this package as not current anymore
-                Session.query(HarvestObject).filter(
-                    HarvestObject.package_id == new_package["id"]).update(
-                        {"current": False})
-
-                # Flag this as the current harvest object
-                harvest_object.package_id = new_package['id']
-                harvest_object.current = True
-                harvest_object.save()
-
-            except p.toolkit.ObjectNotFound:
-                # Package needs to be created
-
-                # Get rid of auth audit on the context otherwise we'll get an
-                # exception
-                context.pop('__auth_audit', None)
+                package_dict['id'] = context['id'] = existing['id']
+                package_dict['name'] = existing['name']
+                for field in p.toolkit.aslist(config.get('ckan.harvest.not_overwrite_fields')):
+                    if field in existing:
+                        package_dict[field] = existing[field]
+                self._prepare_package_write(harvest_object, package_dict, existing)
+                new_package = p.toolkit.get_action(
+                    'package_update' if package_dict_form == 'package_show'
+                    else 'package_update_rest')(context, package_dict)
+            else:
+                self._bind_dataset_owner_to_source(harvest_object, package_dict)
+                self._assert_package_id_available(package_dict.get('id'), harvest_object)
 
                 # Set name for new package to prevent name conflict, see issue #117
                 if package_dict.get('name', None):
@@ -353,26 +338,238 @@ class HarvesterBase(SingletonPlugin):
                     'package_create' if package_dict_form == 'package_show'
                     else 'package_create_rest')(context, package_dict)
 
+            self._mark_harvest_object_current(harvest_object, new_package['id'])
             Session.commit()
 
             return True
 
-        except p.toolkit.ValidationError as e:
-            log.exception(e)
-            self._save_object_error('Invalid package with GUID %s: %r' % (harvest_object.guid, e.error_dict),
-                                    harvest_object, 'Import')
+        except (HarvestPackageOwnershipError, p.toolkit.ValidationError) as e:
+            Session.rollback()
+            self._save_object_error(str(e), harvest_object, 'Import')
         except Exception as e:
+            Session.rollback()
             log.exception(e)
             self._save_object_error('%r' % e, harvest_object, 'Import')
 
         return None
 
-    def _find_existing_package(self, package_dict):
-        data_dict = {'id': package_dict['id']}
-        package_show_context = {'model': model, 'session': Session,
-                                'ignore_auth': True}
-        return p.toolkit.get_action('package_show')(
-            package_show_context, data_dict)
+    @staticmethod
+    def _harvest_source_id(obj):
+        source_id = getattr(obj, 'harvest_source_id', None)
+        source = getattr(getattr(obj, 'job', None), 'source', None)
+        job_source_id = getattr(source, 'id', None)
+        if source_id and job_source_id and source_id != job_source_id:
+            raise HarvestPackageOwnershipError('Harvest object and job sources disagree')
+        return source_id or job_source_id or getattr(getattr(obj, 'source', None), 'id', None)
+
+    def _source_owner_org(self, obj):
+        source_id = self._harvest_source_id(obj)
+        source = model.Package.get(source_id) if source_id else None
+        if not source:
+            raise HarvestPackageOwnershipError('Missing harvest source %s' % source_id)
+        return source.owner_org
+
+    def _uses_remote_orgs(self, obj):
+        return False
+
+    def _assert_source_owner_matches_package(self, obj, package):
+        if self._uses_remote_orgs(obj):
+            return
+        # Πηγή χωρίς οργανισμό αλλάζει μόνο dataset που επίσης δεν έχει οργανισμό.
+        owner = self._source_owner_org(obj)
+        if 'owner_org' not in package or package['owner_org'] != owner:
+            raise HarvestPackageOwnershipError(
+                'Cross-organization harvested package ownership denied '
+                '(source=%s guid=%s package_id=%s)' %
+                (self._harvest_source_id(obj), obj.guid, package.get('id')))
+
+    def _bind_dataset_owner_to_source(self, harvest_object, package_dict):
+        if self._uses_remote_orgs(harvest_object):
+            return package_dict
+        owner = self._source_owner_org(harvest_object)
+        if package_dict.get('owner_org') and package_dict['owner_org'] != owner:
+            raise HarvestPackageOwnershipError(
+                'Remote harvested package organization denied (guid=%s)' % harvest_object.guid)
+        if owner:
+            package_dict['owner_org'] = owner
+        return package_dict
+
+    @staticmethod
+    def _expire_package(package_id):
+        # Το ORM μπορεί να κρατά παλιά τιμή ακόμη και με FOR UPDATE.
+        cached = Session.identity_map.get(sa.orm.util.identity_key(model.Package, package_id))
+        if cached is not None:
+            Session.expire(cached)
+
+    def _package_show_by_id(self, package_id):
+        self._expire_package(package_id)
+        context = {'model': model, 'session': Session, 'ignore_auth': True, 'use_cache': False}
+        package = p.toolkit.get_action('package_show')(context, {'id': package_id})
+        # Το scheming παραλείπει το κενό owner_org· το συμπληρώνει η στήλη της βάσης.
+        if 'package' in context:
+            package.setdefault('owner_org', context['package'].owner_org)
+        return package
+
+    def _source_package_id(self, obj):
+        """Το ιστορικό της πηγής καθορίζει ποιο τοπικό dataset μπορεί να αλλάξει."""
+        source_id = self._harvest_source_id(obj)
+        guid = getattr(obj, 'guid', None)
+        if not source_id or not guid:
+            raise HarvestPackageOwnershipError('Missing source or GUID for harvest object')
+        identity = 'source=%s guid=%s' % (source_id, guid)
+
+        # Το ίδιο το object μετρά μόνο σε επανεισαγωγή αποθηκευμένου current.
+        history = Session.query(HarvestObject).filter_by(
+            harvest_source_id=source_id, guid=guid)
+        if getattr(obj, 'id', None):
+            history = history.filter(sa.or_(HarvestObject.id != obj.id,
+                                            HarvestObject.current.is_(True)))
+        # Current χωρίς package_id (π.χ. μετά από purge) δεν δείχνει σε dataset.
+        # Αγνοείται και γίνεται μη current στην επόμενη επιτυχή εισαγωγή.
+        # Πολλά current στο ίδιο dataset (παλιοί harvesters) δεν είναι σύγκρουση.
+        ids = {row[0] for row in history.filter(HarvestObject.package_id.isnot(None))
+               .with_entities(HarvestObject.package_id).distinct().limit(2)}
+        if len(ids) > 1:
+            # Παλιό διαγραμμένο dataset (π.χ. νέο dataset μετά από διαγραφή, πριν από το
+            # OD-875) δεν κάνει αμφίσημο το ιστορικό όταν ένα μόνο dataset είναι current.
+            current_ids = {row[0] for row in history.filter(
+                HarvestObject.current.is_(True), HarvestObject.package_id.isnot(None))
+                .with_entities(HarvestObject.package_id).distinct().limit(2)}
+            # Dataset χωρίς γραμμή package ή χωρίς state μετρά ως ενεργό (αμφίσημο).
+            if len(current_ids) == 1 and not history.outerjoin(
+                    Package, Package.id == HarvestObject.package_id).filter(
+                    HarvestObject.package_id.isnot(None),
+                    HarvestObject.package_id.notin_(current_ids),
+                    Package.state.is_distinct_from('deleted')).with_entities(HarvestObject.id).first():
+                ids = current_ids
+        # Το package_id του ίδιου του object μετρά στην αμφισημία (π.χ. χειροκίνητη
+        # επανεισαγωγή παλιού object), όχι όμως ως απόδειξη ιδιοκτησίας.
+        if getattr(obj, 'package_id', None):
+            ids.add(obj.package_id)
+        if not ids:
+            return None
+        if len(ids) > 1:
+            raise HarvestPackageOwnershipError(
+                'Ambiguous harvested package ownership denied (%s)' % identity)
+
+        package_id = ids.pop()
+        if not history.filter_by(package_id=package_id).filter(
+                sa.or_(HarvestObject.current.is_(True), HarvestObject.state == 'COMPLETE')
+        ).with_entities(HarvestObject.id).first():
+            raise HarvestPackageOwnershipError(
+                'No successful harvested package mapping (%s)' % identity)
+        conflict = Session.query(HarvestObject.id).filter(
+            HarvestObject.package_id == package_id,
+            HarvestObject.current.is_(True),
+            sa.or_(HarvestObject.harvest_source_id.is_distinct_from(source_id),
+                   HarvestObject.guid.is_distinct_from(guid))).first()
+        if conflict:
+            raise HarvestPackageOwnershipError(
+                'Conflicting harvested package ownership denied (%s)' % identity)
+        return package_id
+
+    def _find_existing_package(self, package_dict, harvest_object=None):
+        """Μόνο η απουσία ιστορικού επιτρέπει πρώτη εισαγωγή."""
+        package_id = self._source_package_id(harvest_object)
+        if not package_id:
+            raise p.toolkit.ObjectNotFound()
+        try:
+            package = self._package_show_by_id(package_id)
+        except p.toolkit.ObjectNotFound:
+            raise HarvestPackageOwnershipError(
+                'Source-owned harvested package is missing (%s)' % package_id)
+        if package['id'] != package_id or package.get('type') == 'harvest':
+            raise HarvestPackageOwnershipError('Invalid harvested package %s' % package_id)
+        self._assert_source_owner_matches_package(harvest_object, package)
+        return package
+
+    def _lock_package(self, package_id):
+        self._expire_package(package_id)
+        package = model.Package.get(package_id, for_update=True)
+        if not package or package.id != package_id or package.type == 'harvest':
+            raise HarvestPackageOwnershipError('Invalid harvested package %s' % package_id)
+        return package
+
+    def _prepare_package_write(self, obj, data, existing):
+        # Κλείδωμα μετά τα hooks και τις δικτυακές κλήσεις, μέχρι το commit της εγγραφής.
+        self._bind_dataset_owner_to_source(obj, data)
+        if existing:
+            package = self._lock_package(existing['id'])
+            self._assert_source_owner_matches_package(
+                obj, {'id': package.id, 'owner_org': package.owner_org})
+            data['id'] = package.id
+            if package.state == 'deleted' and data.get('state', 'active') == 'active':
+                self._reactivate_package(package)
+
+    def _assert_package_id_available(self, proposed_id, obj):
+        if not proposed_id:
+            return
+        # Δύο workers δεν πρέπει να περάσουν ταυτόχρονα τον έλεγχο του ίδιου ID.
+        Session.execute(sa.text(
+            "SELECT pg_advisory_xact_lock(hashtext('ckanext.harvest.package'), hashtext(:id))"
+        ), {'id': proposed_id})
+        if model.Package.get(proposed_id):
+            raise HarvestPackageOwnershipError(
+                'Remote package id collision denied (source=%s guid=%s proposed_id=%s)' %
+                (self._harvest_source_id(obj), obj.guid, proposed_id))
+
+    def _current_objects(self, obj):
+        return Session.query(HarvestObject).filter_by(
+            harvest_source_id=self._harvest_source_id(obj), guid=obj.guid, current=True)
+
+    def _mark_harvest_object_current(self, obj, package_id):
+        self._current_objects(obj).filter(HarvestObject.id != obj.id).update(
+            {'current': False}, synchronize_session=False)
+        obj.package_id = package_id
+        obj.current = True
+        obj.add()
+
+    @staticmethod
+    def _reactivate_package(package):
+        package.state = model.State.ACTIVE
+        # Το package_delete απενεργοποιεί και τη συμμετοχή στον οργανισμό.
+        if package.owner_org:
+            Session.query(model.Member).filter_by(
+                table_name='package', table_id=package.id, capacity='organization',
+                group_id=package.owner_org, state=model.State.DELETED,
+            ).update({'state': model.State.ACTIVE}, synchronize_session='fetch')
+        Session.flush()
+
+    def _delete_source_owned_package(self, obj):
+        try:
+            current = self._current_objects(obj)
+            try:
+                package = self._find_existing_package({}, obj)
+            except p.toolkit.ObjectNotFound:
+                package = None
+            if package:
+                locked = self._lock_package(package['id'])
+                self._assert_source_owner_matches_package(
+                    obj, {'id': locked.id, 'owner_org': locked.owner_org})
+                count, latest = current.filter_by(package_id=package['id']).with_entities(
+                    sa.func.count(HarvestObject.id), sa.func.max(HarvestObject.gathered)).one()
+                # Current χωρίς χρόνο συλλογής δεν θεωρείται νεότερο από το αίτημα διαγραφής.
+                if not count or (latest is not None and
+                                 (obj.gathered is None or latest >= obj.gathered)):
+                    raise HarvestPackageOwnershipError('Missing or superseded mapping for delete')
+            # Το package_delete κάνει commit. Ενημερώνουμε το ιστορικό στην ίδια συναλλαγή.
+            current.update({'current': False}, synchronize_session=False)
+            if not package:
+                # Η πηγή δεν έχει dataset να διαγράψει (π.χ. μετά από purge).
+                # Μένουν μόνο current χωρίς package_id· έγιναν μη current.
+                Session.commit()
+                return True
+            obj.package_id = package['id']
+            obj.current = False
+            obj.add()
+            context = {'model': model, 'session': Session, 'user': self._get_user_name(),
+                       'ignore_auth': True}
+            p.toolkit.get_action('package_delete')(context, {'id': package['id']})
+            return True
+        except Exception as e:
+            Session.rollback()
+            self._save_object_error(str(e) or 'Missing ownership for delete', obj, 'Import')
+            return False
 
     def _clean_tags(self, tags):
         try:

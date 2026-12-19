@@ -27,7 +27,7 @@ from ckan.lib.navl.validators import not_empty, unicode_safe
 from ckan.lib.search.index import PackageSearchIndex
 from ckanext.harvest.harvesters.base import munge_tag
 
-from ckanext.harvest.harvesters.base import HarvesterBase
+from ckanext.harvest.harvesters.base import HarvesterBase, HarvestPackageOwnershipError
 from ckanext.harvest.model import HarvestObject
 
 from ckanext.spatial.validation import Validators, all_validators
@@ -596,25 +596,9 @@ class SpatialHarvester(HarvesterBase):
 
         self._set_source_config(harvest_object.source.config)
 
-        # ΑΝΑΓΚΑΣΤΙΚΗ ΕΝΗΜΕΡΩΣΗ: Πάντα να θεωρούμε ότι υπάρχει αλλαγή
-        # Αυτό θα λύσει το πρόβλημα των "unchanged" records
-        status = 'change'
-        log.debug('Forcing status to "change" for object: %s', harvest_object.id)
-
-        # Get the last harvested object (if any)
-        previous_object = model.Session.query(HarvestObject) \
-            .filter(HarvestObject.guid == harvest_object.guid) \
-            .filter(HarvestObject.current == True) \
-            .first()
-
-        if status == 'delete':
-            # Delete package
-            context.update({
-                'ignore_auth': True,
-            })
-            p.toolkit.get_action('package_delete')(context, {'id': harvest_object.package_id})
-            log.info('Deleted package {0} with guid {1}'.format(harvest_object.package_id, harvest_object.guid))
-            return True
+        # OD-456. Δεν διαγράφουμε datasets που λείπουν από την απόκριση του CSW.
+        if self._get_object_extra(harvest_object, 'status') == 'delete':
+            return 'unchanged'
 
         # Check if it is a non ISO document
         original_document = self._get_object_extra(harvest_object, 'original_document')
@@ -661,28 +645,36 @@ class SpatialHarvester(HarvesterBase):
                                     harvest_object, 'Import')
             return False
 
-        # Flag previous object as not current anymore
-        if previous_object:
-            previous_object.current = False
-            previous_object.add()
-            log.debug('Marked previous object as not current: %s', previous_object.id)
-
-        # Update GUID with the one on the document
+        # Το CSW μπορεί να δώσει αναγνωριστικό καταλόγου, τα Doc/WAF hash του URL.
+        # Μόνο η προσωρινή τιμή αντικαθίσταται πριν από την αναζήτηση με το ISO GUID.
         iso_guid = iso_values['guid']
         if iso_guid and harvest_object.guid != iso_guid:
-            # First make sure there already aren't current objects
-            # with the same guid
-            existing_object = model.Session.query(HarvestObject.id) \
+            # Η ίδια εγγραφή από άλλη πηγή δεν δημιουργεί δεύτερο dataset (όπως πριν),
+            # εκτός αν η πηγή έχει ήδη δικό της dataset για αυτό το ISO GUID.
+            source_id = self._harvest_source_id(harvest_object)
+            owns_iso_guid = model.Session.query(HarvestObject.id) \
+                .filter(HarvestObject.harvest_source_id == source_id) \
+                .filter(HarvestObject.guid == iso_guid) \
+                .filter(HarvestObject.package_id.isnot(None)) \
+                .first()
+            existing_object = None if owns_iso_guid else model.Session.query(HarvestObject.id) \
                 .filter(HarvestObject.guid == iso_guid) \
                 .filter(HarvestObject.current == True) \
+                .filter(HarvestObject.harvest_source_id.is_distinct_from(source_id)) \
                 .first()
             if existing_object:
                 self._save_object_error('Object {0} already has this guid {1}'.format(existing_object.id, iso_guid),
                                         harvest_object, 'Import')
                 return False
-
+            try:
+                if harvest_object.package_id or (harvest_object.guid and
+                                                self._source_package_id(harvest_object)):
+                    raise HarvestPackageOwnershipError('ISO GUID differs from established mapping')
+            except HarvestPackageOwnershipError as e:
+                model.Session.rollback()
+                self._save_object_error(str(e), harvest_object, 'Import')
+                return False
             harvest_object.guid = iso_guid
-            harvest_object.add()
 
         # Generate GUID if not present (i.e. it's a manual import)
         if not harvest_object.guid:
@@ -728,98 +720,43 @@ class SpatialHarvester(HarvesterBase):
         tag_schema = logic.schema.default_tags_schema()
         tag_schema['name'] = [not_empty, unicode_safe]
 
-        # Flag this object as the current one
-        harvest_object.current = True
-        harvest_object.add()
-
-        # ΑΝΑΓΚΑΣΤΙΚΗ ΕΝΗΜΕΡΩΣΗ: Πάντα να εκτελούμε package_update
-        # ακόμα και αν το metadata_modified_date δεν έχει αλλάξει
-        if status == 'new':
-            package_schema = logic.schema.default_create_package_schema()
-            package_schema['tags'] = tag_schema
-            context['schema'] = package_schema
-
-            # We need to explicitly provide a package ID, otherwise ckanext-spatial
-            # won't be be able to link the extent to the package.
-            package_dict['id'] = str(uuid.uuid4())
-            package_schema['id'] = [unicode_safe]
-
-            # Save reference to the package on the object
-            harvest_object.package_id = package_dict['id']
-            harvest_object.add()
-            # Defer constraints and flush so the dataset can be indexed with
-            # the harvest object id (on the after_show hook from the harvester
-            # plugin)
-            model.Session.execute(
-                sa.text('SET CONSTRAINTS harvest_object_package_id_fkey DEFERRED')
-            )
-            model.Session.flush()
-
+        # OD-456. Ενημέρωση του επιβεβαιωμένου dataset ακόμη και με ίδια ημερομηνία.
+        try:
             try:
-                package_id = p.toolkit.get_action('package_create')(context, package_dict)
-                log.info('Created new package %s with guid %s', package_id, harvest_object.guid)
-            except p.toolkit.ValidationError as e:
-                self._save_object_error('Validation Error: %s' % str(e.error_summary), harvest_object, 'Import')
-                return False
+                existing = self._find_existing_package(package_dict, harvest_object)
+            except p.toolkit.ObjectNotFound:
+                existing = None
 
-        else:  # status == 'change' - ΑΝΑΓΚΑΣΤΙΚΗ ΕΝΗΜΕΡΩΣΗ
-            log.debug('Forcing package update for object: %s', harvest_object.id)
-
-            package_schema = logic.schema.default_update_package_schema()
-            package_schema['tags'] = tag_schema
-            context['schema'] = package_schema
-
-            # Βεβαιωθείτε ότι υπάρχει package_id
-            if not harvest_object.package_id:
-                # Αν δεν υπάρχει package_id, δημιουργήστε νέο package
+            self._prepare_package_write(harvest_object, package_dict, existing)
+            context['defer_commit'] = True
+            if existing:
+                action = 'package_update'
+                package_schema = logic.schema.default_update_package_schema()
+                package_dict['id'] = existing['id']
+                package_dict['name'] = existing['name']
+            else:
+                action = 'package_create'
+                package_schema = logic.schema.default_create_package_schema()
                 package_dict['id'] = str(uuid.uuid4())
                 package_schema['id'] = [unicode_safe]
-                harvest_object.package_id = package_dict['id']
-                harvest_object.add()
-
                 model.Session.execute(
-                    sa.text('SET CONSTRAINTS harvest_object_package_id_fkey DEFERRED')
-                )
-                model.Session.flush()
+                    sa.text('SET CONSTRAINTS harvest_object_package_id_fkey DEFERRED'))
 
-                try:
-                    package_id = p.toolkit.get_action('package_create')(context, package_dict)
-                    log.info('Created new package %s with guid %s (was change but no package_id)', package_id,
-                             harvest_object.guid)
-                except p.toolkit.ValidationError as e:
-                    self._save_object_error('Validation Error: %s' % str(e.error_summary), harvest_object, 'Import')
-                    return False
-            else:
-                package_dict['id'] = harvest_object.package_id
-                try:
-                    package_id = p.toolkit.get_action('package_update')(context, package_dict)
-                    log.info('Updated package %s with guid %s', package_id, harvest_object.guid)
-                except p.toolkit.ValidationError as e:
-                    self._save_object_error('Validation Error: %s' % str(e.error_summary), harvest_object, 'Import')
-                    return False
-                except p.toolkit.ObjectNotFound:
-                    # Αν το package δεν βρέθηκε, δημιουργήστε νέο
-                    log.warning('Package not found, creating new one for guid: %s', harvest_object.guid)
-                    package_dict['id'] = str(uuid.uuid4())
-                    package_schema['id'] = [unicode_safe]
-                    harvest_object.package_id = package_dict['id']
-                    harvest_object.add()
-
-                    model.Session.execute(
-                        sa.text('SET CONSTRAINTS harvest_object_package_id_fkey DEFERRED')
-                    )
-                    model.Session.flush()
-
-                    try:
-                        package_id = p.toolkit.get_action('package_create')(context, package_dict)
-                        log.info('Created new package %s with guid %s (package not found)', package_id,
-                                 harvest_object.guid)
-                    except p.toolkit.ValidationError as e:
-                        self._save_object_error('Validation Error: %s' % str(e.error_summary), harvest_object, 'Import')
-                        return False
-
-        model.Session.commit()
-        return True
+            package_schema['tags'] = tag_schema
+            context['schema'] = package_schema
+            self._mark_harvest_object_current(harvest_object, package_dict['id'])
+            model.Session.flush()
+            p.toolkit.get_action(action)(context, package_dict)
+            model.Session.commit()
+            return True
+        except Exception as e:
+            # Κάθε σφάλμα αναιρεί και την αλλαγή του current· μένει η προηγούμενη αντιστοίχιση.
+            if not isinstance(e, (HarvestPackageOwnershipError, p.toolkit.ValidationError,
+                                  p.toolkit.ObjectNotFound)):
+                log.exception('Import error for harvest object %s', harvest_object.id)
+            model.Session.rollback()
+            self._save_object_error(str(e) or repr(e), harvest_object, 'Import')
+            return False
 
     def _is_wms(self, url):
         '''

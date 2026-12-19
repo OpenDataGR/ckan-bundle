@@ -15,6 +15,7 @@ import requests
 from ckan import model
 from ckan.model import Session
 from ckanext.harvest.harvesters import HarvesterBase
+from ckanext.harvest.harvesters.base import HarvestPackageOwnershipError
 from ckanext.harvest.model import HarvestObject, HarvestObjectExtra
 from lxml import etree
 
@@ -598,7 +599,7 @@ class WmsCapabilitiesHarvester(HarvesterBase):
     def import_stage(self, harvest_object):
         status = self._get_object_extra(harvest_object, "status")
         if status == "delete":
-            return self._delete_package_for_harvest_object(harvest_object)
+            return self._delete_source_owned_package(harvest_object)
 
         try:
             payload = json.loads(harvest_object.content)
@@ -606,6 +607,7 @@ class WmsCapabilitiesHarvester(HarvesterBase):
             package_dict = self._package_dict_from_payload(payload, harvest_object, config)
             return self._create_or_update_package(package_dict, harvest_object)
         except Exception as e:
+            Session.rollback()
             log.exception("Error importing WMS layer")
             self._save_object_error(str(e), harvest_object, "Import")
             return False
@@ -615,25 +617,6 @@ class WmsCapabilitiesHarvester(HarvesterBase):
             if getattr(extra, "key", None) == key:
                 return getattr(extra, "value", None)
         return None
-
-    def _delete_package_for_harvest_object(self, harvest_object):
-        context = {
-            "model": model,
-            "session": model.Session,
-            "user": self._get_user_name(),
-            "ignore_auth": True,
-        }
-        try:
-            toolkit.get_action("package_delete")(context, {"id": harvest_object.package_id})
-            log.info(
-                "Deleted package %s with WMS guid %s",
-                harvest_object.package_id,
-                harvest_object.guid,
-            )
-        except toolkit.ObjectNotFound:
-            log.info("Package %s already deleted.", harvest_object.package_id)
-
-        return True
 
     def _config(self, harvest_job) -> dict[str, Any]:
         if not harvest_job or not harvest_job.source or not harvest_job.source.config:
@@ -1022,10 +1005,6 @@ class WmsCapabilitiesHarvester(HarvesterBase):
                 job=harvest_job,
                 package_id=guid_to_package_id[guid],
                 extras=[HarvestObjectExtra(key="status", value="delete")],
-            )
-            model.Session.query(HarvestObject).filter_by(guid=guid).update(
-                {"current": False},
-                False,
             )
             obj.save()
             object_ids.append(obj.id)
@@ -1767,38 +1746,25 @@ class WmsCapabilitiesHarvester(HarvesterBase):
         }
 
     def _create_or_update_package(self, package_dict, harvest_object):
-        user_name = self._get_user_name()
-        context = {
-            "model": model,
-            "session": Session,
-            "user": user_name,
-            "ignore_auth": True,
-        }
-
+        context = {"model": model, "session": Session, "user": self._get_user_name(),
+                   "ignore_auth": True, "defer_commit": True}
         try:
-            if getattr(harvest_object, "package_id", None):
-                package_dict["id"] = harvest_object.package_id
-            existing_package_dict = self._find_existing_package(package_dict)
-            package_dict["id"] = existing_package_dict["id"]
-            package_dict["name"] = existing_package_dict["name"]
-            new_package = toolkit.get_action("package_update")(context, package_dict)
-        except (toolkit.ObjectNotFound, KeyError):
-            new_package = toolkit.get_action("package_create")(context, package_dict)
-        except toolkit.ValidationError as e:
-            log.exception("Invalid WMS package with GUID %s", harvest_object.guid)
-            self._save_object_error(
-                "Invalid package with GUID %s: %s" % (harvest_object.guid, e.error_dict),
-                harvest_object,
-                "Import",
-            )
+            try:
+                existing = self._find_existing_package(package_dict, harvest_object)
+            except toolkit.ObjectNotFound:
+                existing = None
+                package_dict.pop("id", None)
+                action = "package_create"
+            else:
+                package_dict["id"] = existing["id"]
+                package_dict["name"] = existing["name"]
+                action = "package_update"
+            self._prepare_package_write(harvest_object, package_dict, existing)
+            package = toolkit.get_action(action)(context, package_dict)
+            self._mark_harvest_object_current(harvest_object, package['id'])
+            Session.commit()
+        except (HarvestPackageOwnershipError, toolkit.ValidationError) as e:
+            Session.rollback()
+            self._save_object_error(str(e), harvest_object, "Import")
             return False
-
-        Session.query(HarvestObject).filter(
-            HarvestObject.package_id == new_package["id"],
-        ).update({"current": False})
-
-        harvest_object.package_id = new_package["id"]
-        harvest_object.current = True
-        harvest_object.save()
-        Session.commit()
         return True

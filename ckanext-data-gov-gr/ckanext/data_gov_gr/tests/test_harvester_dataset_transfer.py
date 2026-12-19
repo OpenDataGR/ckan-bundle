@@ -67,8 +67,8 @@ def transfer(request, monkeypatch):
                 return deepcopy(stored)
             pytest.fail(f"Unexpected package lookup: {identifier}")
 
-        def get_package(identifier):
-            return SimpleNamespace(**lookup(identifier))
+        def get_package(identifier, for_update=False):
+            return SimpleNamespace(type="dataset", state="active", **lookup(identifier))
 
         monkeypatch.setattr(model.Package, "get", get_package)
 
@@ -158,7 +158,7 @@ def test_geonode_update_after_transfer(kind, transfer, monkeypatch):
     module = pytest.importorskip(f"ckanext.geonode_harvest.harvesters.{kind}")
     cls = getattr(module, f"Geonode{kind.title()}Harvester")
     harvester = new_harvester(cls, monkeypatch)
-    check_update(transfer, lambda: harvester._upsert_package(transfer.incoming))
+    check_update(transfer, lambda: harvester._upsert_package(transfer.incoming, transfer.obj))
 
 
 def test_csw_update_after_transfer(transfer, monkeypatch):
@@ -174,3 +174,41 @@ def test_csw_update_after_transfer(transfer, monkeypatch):
     monkeypatch.setattr(harvester, "get_package_dict", lambda *args: transfer.incoming)
     monkeypatch.setattr(plugins, "PluginImplementations", lambda interface: ())
     check_update(transfer, lambda: harvester.import_stage(transfer.obj))
+
+
+@pytest.mark.parametrize("kind", ["documents", "maps"])
+def test_geonode_source_mismatch_fails_only_the_object(kind, monkeypatch):
+    module = pytest.importorskip(f"ckanext.geonode_harvest.harvesters.{kind}")
+    cls = getattr(module, f"Geonode{kind.title()}Harvester")
+    harvester = object.__new__(cls)
+    source = SimpleNamespace(id="source", config="{}", url="https://example.test/")
+    obj = SimpleNamespace(content='{"pk": 1}', guid="geo", source=source,
+                          harvest_source_id="other", job=SimpleNamespace(source=source))
+    error = Mock()
+    monkeypatch.setattr(harvester, "_save_object_error", error)
+    monkeypatch.setattr(model, "Session", Mock())
+    assert harvester.import_stage(obj) is False
+    model.Session.rollback.assert_called_once_with()
+    error.assert_called_once_with("Harvest object and job sources disagree", obj, "Import")
+
+
+@pytest.mark.parametrize("cls", [
+    CoreCkanHarvester, DkanCkanHarvester, WmsCapabilitiesHarvester, AtticaOpenDataHarvester,
+])
+@pytest.mark.parametrize("existing", [False, True])
+def test_owner_override_is_rejected_before_write(cls, existing, monkeypatch):
+    harvester = new_harvester(cls, monkeypatch)
+    obj = SimpleNamespace(guid="guid", source=SimpleNamespace(config="{}"))
+    monkeypatch.setattr(harvester, "_source_owner_org", lambda obj: "source-org")
+    monkeypatch.setattr(harvester, "_save_object_error", Mock())
+    monkeypatch.setattr(toolkit, "get_action", lambda name: pytest.fail(f"Unexpected write {name}"))
+
+    def lookup(data, obj):
+        if not existing:
+            raise toolkit.ObjectNotFound()
+        return dict(id="owned", name="owned", owner_org="source-org")
+
+    monkeypatch.setattr(harvester, "_find_existing_package", lookup)
+    data = dict(id="incoming", name="dataset", owner_org="other-org")
+    assert not harvester._create_or_update_package(data, obj)
+    assert "organization denied" in harvester._save_object_error.call_args.args[0]

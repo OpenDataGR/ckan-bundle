@@ -10,6 +10,7 @@ import sqlalchemy as sa
 from ckan import model
 from ckan import logic
 from ckan import plugins as p
+from ckanext.harvest.harvesters.base import HarvestPackageOwnershipError
 from ckanext.harvest.model import HarvestObject, HarvestObjectExtra
 from ckanext.harvest.logic.schema import unicode_safe
 from ckanext.dcat import converters
@@ -168,11 +169,8 @@ class DCATJSONHarvester(DCATHarvester):
                 guid=guid, job=harvest_job,
                 package_id=guid_to_package_id[guid],
                 extras=[HarvestObjectExtra(key='status', value='delete')])
-            ids.append(obj.id)
-            model.Session.query(HarvestObject).\
-                filter_by(guid=guid).\
-                update({'current': False}, False)
             obj.save()
+            ids.append(obj.id)
 
         return ids
 
@@ -191,33 +189,13 @@ class DCATJSONHarvester(DCATHarvester):
             status = self._get_object_extra(harvest_object, 'status')
 
         if status == 'delete':
-            # Delete package
-            context = {'model': model, 'session': model.Session,
-                       'user': self._get_user_name()}
-
-            p.toolkit.get_action('package_delete')(
-                context, {'id': harvest_object.package_id})
-            log.info('Deleted package {0} with guid {1}'
-                     .format(harvest_object.package_id, harvest_object.guid))
-
-            return True
+            return self._delete_source_owned_package(harvest_object)
 
         if harvest_object.content is None:
             self._save_object_error(
                 'Empty content for object %s' % harvest_object.id,
                 harvest_object, 'Import')
             return False
-
-        # Get the last harvested object (if any)
-        previous_object = model.Session.query(HarvestObject) \
-            .filter(HarvestObject.guid == harvest_object.guid) \
-            .filter(HarvestObject.current == True) \
-            .first()
-
-        # Flag previous object as not current anymore
-        if previous_object and not self.force_import:
-            previous_object.current = False
-            previous_object.add()
 
         package_dict, dcat_dict = self._get_package_dict(harvest_object)
         if not package_dict:
@@ -227,37 +205,28 @@ class DCATJSONHarvester(DCATHarvester):
             package_dict['name'] = \
                 self._get_package_name(harvest_object, package_dict['title'])
 
-        # copy across resource ids from the existing dataset, otherwise they'll
-        # be recreated with new ids
-        if status == 'change':
-            existing_dataset = self._get_existing_dataset(harvest_object.guid)
-            if existing_dataset:
-                copy_across_resource_ids(existing_dataset, package_dict)
-
-        # Allow custom harvesters to modify the package dict before creating
-        # or updating the package
-        package_dict = self.modify_package_dict(package_dict,
-                                                dcat_dict,
-                                                harvest_object)
-        # Unless already set by an extension, get the owner organization (if
-        # any) from the harvest source dataset
-        if not package_dict.get('owner_org'):
-            source_dataset = model.Package.get(harvest_object.source.id)
-            if source_dataset.owner_org:
-                package_dict['owner_org'] = source_dataset.owner_org
-
-        # Flag this object as the current one
-        harvest_object.current = True
-        harvest_object.add()
-
         context = {
             'user': self._get_user_name(),
             'return_id_only': True,
+            'defer_commit': True,
             'ignore_auth': True,
         }
 
         try:
-            if status == 'new':
+            existing_dataset = self._get_source_owned_existing_dataset(
+                harvest_object)
+
+            # Τα resource ids αντιγράφονται μόνο από το dataset της ίδιας πηγής και GUID.
+            if existing_dataset:
+                copy_across_resource_ids(existing_dataset, package_dict)
+
+            package_dict = self._bind_dataset_owner_to_source(
+                harvest_object, package_dict)
+            package_dict = self.modify_package_dict(
+                package_dict, dcat_dict, harvest_object)
+            self._prepare_package_write(harvest_object, package_dict, existing_dataset)
+
+            if existing_dataset is None:
                 package_schema = logic.schema.default_create_package_schema()
                 context['schema'] = package_schema
 
@@ -265,37 +234,34 @@ class DCATJSONHarvester(DCATHarvester):
                 package_dict['id'] = str(uuid.uuid4())
                 package_schema['id'] = [unicode_safe]
 
-                # Save reference to the package on the object
-                harvest_object.package_id = package_dict['id']
-                harvest_object.add()
-
-                # Defer constraints and flush so the dataset can be indexed with
-                # the harvest object id (on the after_show hook from the harvester
-                # plugin)
                 model.Session.execute(
-                    sa.text('SET CONSTRAINTS harvest_object_package_id_fkey DEFERRED')
-                )
-                model.Session.flush()
+                    sa.text('SET CONSTRAINTS harvest_object_package_id_fkey DEFERRED'))
+                action = 'package_create'
+                message_status = 'Created'
+            else:
+                package_dict['id'] = existing_dataset['id']
+                package_dict['name'] = existing_dataset['name']
+                action = 'package_update'
+                message_status = 'Updated'
 
-            elif status == 'change':
-                package_dict['id'] = harvest_object.package_id
+            self._mark_harvest_object_current(harvest_object, package_dict['id'])
+            model.Session.flush()
+            package_id = p.toolkit.get_action(action)(context, package_dict)
+            log.info('%s dataset with id %s', message_status, package_id)
 
-            if status in ['new', 'change']:
-                action = 'package_create' if status == 'new' else 'package_update'
-                message_status = 'Created' if status == 'new' else 'Updated'
-
-                package_id = p.toolkit.get_action(action)(context, package_dict)
-                log.info('%s dataset with id %s', message_status, package_id)
-
+            model.Session.commit()
+        except HarvestPackageOwnershipError as e:
+            model.Session.rollback()
+            log.warning('%s', e)
+            self._save_object_error(str(e), harvest_object, 'Import')
+            return False
         except Exception as e:
+            model.Session.rollback()
             dataset = json.loads(harvest_object.content)
             dataset_name = dataset.get('name', '')
 
             self._save_object_error('Error importing dataset %s: %r / %s' % (dataset_name, e, traceback.format_exc()), harvest_object, 'Import')
             return False
-
-        finally:
-            model.Session.commit()
 
         return True
 

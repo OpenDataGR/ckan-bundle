@@ -6,6 +6,7 @@ import mimetypes
 from six.moves.urllib.parse import urlparse, parse_qs
 
 
+from ckan import model
 from ckan import plugins as p
 from ckan.common import json
 from ckan.lib.datapreview import on_same_domain
@@ -522,10 +523,17 @@ class GeoJSONView(GeoViewBase):
         return bp
         
     def geoview_sas_redirect(self, resource_id, filename):
-        import os
+        context = {"model": model, "session": model.Session, "user": toolkit.c.user}
+        try:
+            toolkit.get_action("resource_show")(context, {"id": resource_id})
+        except toolkit.NotAuthorized:
+            toolkit.abort(403, toolkit._("Not authorized to access this resource"))
+        except toolkit.ObjectNotFound:
+            toolkit.abort(404, toolkit._("Resource not found"))
+
         from ckanext.azurefilestore.uploader import BaseAzureUploader
         from ckanext.azurefilestore.controller import redirect
-        
+
         # Create the same blob_path as the archiver
         blob_path = os.path.join('cached', resource_id[:2], resource_id, filename)
         uploader = BaseAzureUploader()

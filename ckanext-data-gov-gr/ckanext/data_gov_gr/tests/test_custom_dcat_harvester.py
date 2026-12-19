@@ -1,8 +1,11 @@
 import json
 import logging
 from types import SimpleNamespace
+from unittest.mock import Mock
 
+import pytest
 from rdflib import Graph
+from ckanext.harvest.harvesters.base import HarvestPackageOwnershipError
 
 from ckanext.data_gov_gr.harvesters import custom_dcat_harvester
 from ckanext.data_gov_gr.harvesters.custom_dcat_harvester import CustomDcatHarvester
@@ -230,3 +233,94 @@ def test_apply_data_service_harvested_fields_updates_existing_service():
     assert existing["endpoint_url"] == ["https://new.example/api"]
     assert existing["documentation"] == ["https://new.example/docs"]
     assert existing["landing_page"] == ["https://new.example/service"]
+
+
+def test_data_service_same_organization_is_allowed():
+    harvester = CustomDcatHarvester()
+
+    harvester._assert_data_service_owned_by_org(
+        {
+            "id": "service-id",
+            "type": "data-service",
+            "owner_org": "org-a",
+        },
+        "org-a",
+        "name=service-a",
+    )
+
+
+def test_data_service_cross_organization_update_is_denied():
+    harvester = CustomDcatHarvester()
+
+    with pytest.raises(
+        HarvestPackageOwnershipError,
+        match="Cross-organization data-service update denied",
+    ):
+        harvester._assert_data_service_owned_by_org(
+            {
+                "id": "service-id",
+                "type": "data-service",
+                "owner_org": "org-b",
+            },
+            "org-a",
+            "name=service-a",
+        )
+
+
+def test_data_service_name_collision_with_dataset_is_denied():
+    harvester = CustomDcatHarvester()
+
+    with pytest.raises(
+        HarvestPackageOwnershipError,
+        match="Data-service identity collision denied",
+    ):
+        harvester._assert_data_service_owned_by_org(
+            {
+                "id": "dataset-id",
+                "type": "dataset",
+                "owner_org": "org-a",
+            },
+            "org-a",
+            "name=service-a",
+        )
+
+
+@pytest.mark.parametrize("stale_cache", [False, True])
+def test_data_service_name_lookup_denies_cross_organization(monkeypatch, stale_cache):
+    harvester = CustomDcatHarvester()
+    cache = {}
+    if stale_cache:
+        digest = custom_dcat_harvester.hashlib.md5(b"https://example.org/api").hexdigest()[:12]
+        cache[("org-a", "service-" + digest)] = {"id": "service-id", "owner_org": "org-a"}
+        session = Mock()
+        session.query.return_value.filter_by.return_value.first.return_value = None
+        monkeypatch.setattr(custom_dcat_harvester.model, "Session", session)
+    monkeypatch.setattr(custom_dcat_harvester.model.Package, "get", lambda identifier: SimpleNamespace(id="service-id"))
+    monkeypatch.setattr(harvester, "_data_service_cache", cache, raising=False)
+    monkeypatch.setattr(harvester, "_get_user_name", lambda: "harvest")
+
+    def get_action(action):
+        assert action == "package_show"
+
+        def package_show(context, data_dict):
+            return {
+                "id": "service-id",
+                "name": data_dict["id"],
+                "type": "data-service",
+                "state": "active",
+                "owner_org": "org-b",
+            }
+
+        return package_show
+
+    monkeypatch.setattr(custom_dcat_harvester.toolkit, "get_action", get_action)
+
+    with pytest.raises(
+        HarvestPackageOwnershipError,
+        match="Cross-organization data-service update denied",
+    ):
+        harvester._create_or_find_data_service(
+            {"endpoint_url": ["https://example.org/api"]},
+            "service",
+            "org-a",
+        )

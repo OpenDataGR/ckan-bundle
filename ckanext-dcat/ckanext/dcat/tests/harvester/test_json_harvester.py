@@ -53,7 +53,7 @@ class TestDCATJSONHarvestFunctional(FunctionalHarvestTest):
      "license": "https://example.com/license"
     },
     {"@type": "dcat:Dataset",
-     "identifier": "http://example.com/datasets/example1",
+     "identifier": "http://example.com/datasets/example2",
      "title": "Example dataset 2",
      "description": "More species",
      "publisher": {"name":"Example Department of Wildlife"},
@@ -123,6 +123,7 @@ class TestDCATJSONHarvestFunctional(FunctionalHarvestTest):
 
         if exp_titles:
             for result in results['results']:
+                self._assert_indexed_origin(result, harvest_source)
                 assert result['title'] in exp_titles
 
     def test_harvest_update_existing_resources(self):
@@ -281,10 +282,13 @@ class TestCopyAcrossResourceIds(object):
         )
         assert harvested_dataset['resources'][0].get('id') == None
 
-@pytest.mark.usefixtures('clean_db', 'clean_index', 'clean_queues')
+# Το import_stage διαβάζει το ιστορικό HarvestObject, άρα χρειάζεται το plugin harvest.
+@pytest.mark.usefixtures('with_plugins', 'clean_db', 'clean_index', 'clean_queues')
+@pytest.mark.ckan_config('ckan.plugins', 'dcat harvest dcat_json_harvester')
 class TestImportStage(object):
 
     class MockHarvestObject(object):
+        id = 'test_object_id'
         guid = 'test_guid'
         content = TestDCATJSONHarvestFunctional.json_content_invalid_tags
 

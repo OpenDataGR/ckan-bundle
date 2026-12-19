@@ -32,23 +32,13 @@ core_ckan_harvester = "ckanext.data_gov_gr.harvesters.core_ckan_harvester:CoreCk
 custom_dcat_harvester = "ckanext.data_gov_gr.harvesters.custom_dcat_harvester:CustomDcatHarvester"
 ekan_dcat_harvester = "ckanext.data_gov_gr.harvesters.ekan_dcat_harvester:EkanDcatHarvester"
 dkan_ckan_harvester = "ckanext.data_gov_gr.harvesters.dkan_ckan_harvester:DkanCkanHarvester"
+attica_opendata_harvester = "ckanext.data_gov_gr.harvesters.attica_harvester:AtticaOpenDataHarvester"
 bank_of_greece_harvester = "ckanext.data_gov_gr.harvesters.bank_of_greece_harvester:BankOfGreeceHarvester"
 apd_kritis_harvester = "ckanext.data_gov_gr.harvesters.apd_kritis_harvester:ApdKritisHarvester"
 pod_datajson_harvester = "ckanext.data_gov_gr.harvesters.pod_datajson_harvester:PodDataJsonHarvester"
 wms_capabilities_harvester = "ckanext.data_gov_gr.harvesters.wms_harvester:WmsCapabilitiesHarvester"
 oai_pmh_dcat_harvester = "ckanext.data_gov_gr.harvesters.oai_pmh_dcat_harvester:OaiPmhDcatHarvester"
-data_gov_gr_spatial="ckanext.data_gov_gr.plugin:DataGovGrSpatialHarvesterPlugin"
-
-[project.entry-points."ckan.harvesters"]
-CoreCkanHarvester = "ckanext.data_gov_gr.harvesters.core_ckan_harvester:CoreCkanHarvester"
-CustomDcatHarvester = "ckanext.data_gov_gr.harvesters.custom_dcat_harvester:CustomDcatHarvester"
-EkanDcatHarvester = "ckanext.data_gov_gr.harvesters.ekan_dcat_harvester:EkanDcatHarvester"
-DkanCkanHarvester = "ckanext.data_gov_gr.harvesters.dkan_ckan_harvester:DkanCkanHarvester"
-BankOfGreeceHarvester = "ckanext.data_gov_gr.harvesters.bank_of_greece_harvester:BankOfGreeceHarvester"
-ApdKritisHarvester = "ckanext.data_gov_gr.harvesters.apd_kritis_harvester:ApdKritisHarvester"
-PodDataJsonHarvester = "ckanext.data_gov_gr.harvesters.pod_datajson_harvester:PodDataJsonHarvester"
-WmsCapabilitiesHarvester = "ckanext.data_gov_gr.harvesters.wms_harvester:WmsCapabilitiesHarvester"
-OaiPmhDcatHarvester = "ckanext.data_gov_gr.harvesters.oai_pmh_dcat_harvester:OaiPmhDcatHarvester"
+data_gov_gr_spatial = "ckanext.data_gov_gr.plugin:DataGovGrSpatialHarvesterPlugin"
 
 
 [build-system]

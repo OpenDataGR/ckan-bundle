@@ -12,6 +12,7 @@ import ckan.model as model
 import ckan.lib.plugins as lib_plugins
 
 from ckanext.harvest.model import HarvestObject, HarvestObjectExtra
+from ckanext.harvest.harvesters.base import HarvestPackageOwnershipError
 from ckanext.harvest.logic.schema import unicode_safe
 from ckanext.dcat.harvesters.base import DCATHarvester
 from ckanext.dcat.processors import RDFParserException, RDFParser
@@ -118,10 +119,6 @@ class DCATRDFHarvester(DCATHarvester):
                                 extras=[HarvestObjectExtra(key='status',
                                                            value='delete')])
 
-            # Mark the rest of objects for this guid as not current
-            model.Session.query(HarvestObject) \
-                         .filter_by(guid=guid) \
-                         .update({'current': False}, False)
             obj.save()
             object_ids.append(obj.id)
 
@@ -330,18 +327,7 @@ class DCATRDFHarvester(DCATHarvester):
 
         status = self._get_object_extra(harvest_object, 'status')
         if status == 'delete':
-            # Delete package
-            context = {'model': model, 'session': model.Session,
-                       'user': self._get_user_name(), 'ignore_auth': True}
-
-            try:
-                p.toolkit.get_action('package_delete')(context, {'id': harvest_object.package_id})
-                log.info('Deleted package {0} with guid {1}'.format(harvest_object.package_id,
-                                                                    harvest_object.guid))
-            except p.toolkit.ObjectNotFound:
-                log.info('Package {0} already deleted.'.format(harvest_object.package_id))
-
-            return True
+            return self._delete_source_owned_package(harvest_object)
 
         if harvest_object.content is None:
             self._save_object_error('Empty content for object {0}'.format(harvest_object.id),
@@ -355,33 +341,21 @@ class DCATRDFHarvester(DCATHarvester):
                                     harvest_object, 'Import')
             return False
 
-        # Get the last harvested object (if any)
-        previous_object = model.Session.query(HarvestObject) \
-                                       .filter(HarvestObject.guid==harvest_object.guid) \
-                                       .filter(HarvestObject.current==True) \
-                                       .first()
-
-        # Flag previous object as not current anymore
-        if previous_object:
-            previous_object.current = False
-            previous_object.add()
-
-        # Flag this object as the current one
-        harvest_object.current = True
-        harvest_object.add()
-
         context = {
             'user': self._get_user_name(),
             'return_id_only': True,
+            'defer_commit': True,
             'ignore_auth': True,
         }
 
-        dataset = self.modify_package_dict(dataset, {}, harvest_object)
-
-        # Check if a dataset with the same guid exists
-        existing_dataset = self._get_existing_dataset(harvest_object.guid)
-
         try:
+            existing_dataset = self._get_source_owned_existing_dataset(
+                harvest_object)
+            # Τα hooks μπορεί να γράψουν σχετικά datasets (π.χ. data services)·
+            # η ιδιοκτησία του dataset ελέγχεται πριν από αυτά.
+            dataset = self._bind_dataset_owner_to_source(
+                harvest_object, dataset)
+            dataset = self.modify_package_dict(dataset, {}, harvest_object)
             package_plugin = lib_plugins.lookup_package_plugin(dataset.get('type', None))
             if existing_dataset:
                 package_schema = package_plugin.update_package_schema()
@@ -406,24 +380,18 @@ class DCATRDFHarvester(DCATHarvester):
                 for harvester in p.PluginImplementations(IDCATRDFHarvester):
                     harvester.before_update(harvest_object, dataset, harvester_tmp_dict)
 
-                try:
-                    if dataset:
-                        # Save reference to the package on the object
-                        harvest_object.package_id = dataset['id']
-                        harvest_object.add()
-
-                        p.toolkit.get_action('package_update')(context, dataset)
-                    else:
-                        log.info('Ignoring dataset %s' % existing_dataset['name'])
-                        return 'unchanged'
-                except p.toolkit.ValidationError as e:
-                    self._save_object_error('Update validation Error: %s' % str(e.error_summary), harvest_object, 'Import')
-                    return False
+                if not dataset:
+                    model.Session.rollback()
+                    return 'unchanged'
+                self._prepare_package_write(harvest_object, dataset, existing_dataset)
+                self._mark_harvest_object_current(harvest_object, dataset['id'])
+                p.toolkit.get_action('package_update')(context, dataset)
 
                 for harvester in p.PluginImplementations(IDCATRDFHarvester):
                     err = harvester.after_update(harvest_object, dataset, harvester_tmp_dict)
 
                     if err:
+                        model.Session.rollback()
                         self._save_object_error('RDFHarvester plugin error: %s' % err, harvest_object, 'Import')
                         return False
 
@@ -436,51 +404,45 @@ class DCATRDFHarvester(DCATHarvester):
                 context['schema'] = package_schema
 
                 # We need to explicitly provide a package ID
-                dataset['id'] = str(uuid.uuid4())
+                local_id = dataset['id'] = str(uuid.uuid4())
                 package_schema['id'] = [unicode_safe]
 
                 harvester_tmp_dict = {}
 
-                name = dataset['name']
                 for harvester in p.PluginImplementations(IDCATRDFHarvester):
                     harvester.before_create(harvest_object, dataset, harvester_tmp_dict)
 
-                try:
-                    if dataset:
-                        # Save reference to the package on the object
-                        harvest_object.package_id = dataset['id']
-                        harvest_object.add()
-
-                        # Defer constraints and flush so the dataset can be indexed with
-                        # the harvest object id (on the after_show hook from the harvester
-                        # plugin)
-                        model.Session.execute(
-                            sa.text('SET CONSTRAINTS harvest_object_package_id_fkey DEFERRED')
-                        )
-                        model.Session.flush()
-
-                        p.toolkit.get_action('package_create')(context, dataset)
-                    else:
-                        log.info('Ignoring dataset %s' % name)
-                        return 'unchanged'
-                except p.toolkit.ValidationError as e:
-                    self._save_object_error('Create validation Error: %s' % str(e.error_summary), harvest_object, 'Import')
-                    return False
+                if not dataset:
+                    model.Session.rollback()
+                    return 'unchanged'
+                self._bind_dataset_owner_to_source(harvest_object, dataset)
+                dataset['id'] = local_id
+                # Το Solr χρειάζεται τη σύνδεση ήδη στο πρώτο package_create.
+                model.Session.execute(
+                    sa.text('SET CONSTRAINTS harvest_object_package_id_fkey DEFERRED'))
+                self._mark_harvest_object_current(harvest_object, local_id)
+                model.Session.flush()
+                p.toolkit.get_action('package_create')(context, dataset)
 
                 for harvester in p.PluginImplementations(IDCATRDFHarvester):
                     err = harvester.after_create(harvest_object, dataset, harvester_tmp_dict)
 
                     if err:
+                        model.Session.rollback()
                         self._save_object_error('RDFHarvester plugin error: %s' % err, harvest_object, 'Import')
                         return False
 
                 log.info('Created dataset %s' % dataset['name'])
 
+            model.Session.commit()
+        except HarvestPackageOwnershipError as e:
+            model.Session.rollback()
+            log.warning('%s', e)
+            self._save_object_error(str(e), harvest_object, 'Import')
+            return False
         except Exception as e:
+            model.Session.rollback()
             self._save_object_error('Error importing dataset %s: %r / %s' % (dataset.get('name', ''), e, traceback.format_exc()), harvest_object, 'Import')
             return False
-
-        finally:
-            model.Session.commit()
 
         return True

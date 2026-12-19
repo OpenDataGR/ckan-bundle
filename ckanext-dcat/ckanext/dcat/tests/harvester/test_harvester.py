@@ -1,7 +1,6 @@
 # -*- coding: utf-8 -*-
 
 from collections import defaultdict
-import re
 
 import pytest
 import responses
@@ -536,11 +535,12 @@ class FunctionalHarvestTest(object):
           '''
 
     def _add_responses_solr_passthru(self):
+        # responses 0.12 only accepts a string prefix here (newer releases
+        # also accept regular expressions).  A URL prefix covers every Solr
+        # core while keeping the functional suite version-independent.
         responses.add_passthru(
-            re.compile(
-                config.get(
-                    'solr_url', 'http://127.0.0.1:8983/solr').rstrip('/') + "/\\w+"
-            )
+            config.get(
+                'solr_url', 'http://127.0.0.1:8983/solr').rstrip('/') + '/'
         )
 
     def _create_harvest_source(self, mock_url, **kwargs):
@@ -558,6 +558,15 @@ class FunctionalHarvestTest(object):
                                        {}, **source_dict)
 
         return harvest_source
+
+    def _assert_indexed_origin(self, dataset, source):
+        # Το πρώτο έγγραφο του Solr πρέπει ήδη να δείχνει στην πηγή και στο current object.
+        extras = {item['key']: item['value'] for item in dataset['extras']}
+        assert extras['harvest_source_id'] == source['id']
+        assert extras['harvest_source_title'] == source['title']
+        obj = harvest_model.HarvestObject.get(extras['harvest_object_id'])
+        assert obj.current and obj.package_id == dataset['id']
+        assert obj.harvest_source_id == source['id']
 
     def _create_harvest_job(self, harvest_source_id):
 
@@ -677,6 +686,7 @@ class TestDCATHarvestFunctional(FunctionalHarvestTest):
 
         assert results['count'] == 2
         for result in results['results']:
+            self._assert_indexed_origin(result, harvest_source)
             assert result['title'] in ('Example dataset 1',
                                        'Example dataset 2')
 
@@ -1103,9 +1113,10 @@ class TestDCATHarvestFunctional(FunctionalHarvestTest):
         results = helpers.call_action('package_search', {}, fq=fq)
 
         assert results['count'] == 2
-        for result in results['results']:
-            assert result['name'] in ('example-dataset',
-                                      'example-dataset-1')
+        prefix = harvest_source['name']
+        assert {result['name'] for result in results['results']} == {
+            prefix + '-example-dataset', prefix + '-example-dataset-1',
+        }
 
 
 @pytest.mark.usefixtures(

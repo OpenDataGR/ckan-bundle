@@ -4198,7 +4198,7 @@ table.harvest-error-list tr td div.error {
 
 @media (max-width: 576px) {
   .showcases-index .organizations-index-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 

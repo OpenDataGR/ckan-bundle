@@ -1,6 +1,13 @@
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import ckanext.data_gov_gr.harvesters.attica_harvester as attica_harvester
+from ckanext.data_gov_gr.harvesters.core_ckan_harvester import CoreCkanHarvester
+from ckanext.data_gov_gr.harvesters.dkan_ckan_harvester import DkanCkanHarvester
 from ckanext.data_gov_gr.harvesters.attica_harvester import (
     AtticaOpenDataHarvester,
 )
+from ckanext.harvest.harvesters.base import HarvesterBase
 
 
 def _harvester():
@@ -139,3 +146,62 @@ def test_bool_value_parses_creator_tag_config_values():
     assert harvester._bool_value(False, True) is False
     assert harvester._bool_value("true", False) is True
     assert harvester._bool_value("false", True) is False
+
+
+def test_core_and_dkan_inherit_source_owned_package_resolver():
+    assert CoreCkanHarvester._find_existing_package is (
+        HarvesterBase._find_existing_package)
+    assert DkanCkanHarvester._find_existing_package is (
+        HarvesterBase._find_existing_package)
+
+
+def test_attica_update_uses_source_owned_package_id(monkeypatch):
+    harvester = _harvester()
+    harvest_object = SimpleNamespace(
+        id="object-id",
+        guid="https://remote.test/dataset/1",
+    )
+    package_dict = {
+        "id": "remote-derived-id",
+        "name": "remote-name",
+        "title": "Updated title",
+    }
+    updated = {}
+    marked = {}
+
+    monkeypatch.setattr(harvester, "_get_user_name", lambda: "harvest")
+    monkeypatch.setattr(harvester, "_lock_package", lambda id: SimpleNamespace(
+        id=id, owner_org="source-org", state="active"))
+    monkeypatch.setattr(harvester, "_source_owner_org", lambda obj: "source-org")
+    monkeypatch.setattr(
+        harvester,
+        "_find_existing_package",
+        lambda package, obj: {"id": "trusted-local-id", "name": "local-name"},
+    )
+    monkeypatch.setattr(
+        harvester,
+        "_mark_harvest_object_current",
+        lambda obj, package_id, **kwargs: marked.update(package_id=package_id),
+    )
+    monkeypatch.setattr(
+        attica_harvester,
+        "Session",
+        SimpleNamespace(commit=Mock()),
+    )
+
+    def get_action(action):
+        assert action == "package_update"
+
+        def package_update(context, data_dict):
+            updated.update(context=context, data=dict(data_dict))
+            return {"id": data_dict["id"]}
+
+        return package_update
+
+    monkeypatch.setattr(attica_harvester.p.toolkit, "get_action", get_action)
+
+    assert harvester._create_or_update_package(
+        package_dict, harvest_object) is True
+    assert updated["context"]["id"] == "trusted-local-id"
+    assert updated["data"]["id"] == "trusted-local-id"
+    assert marked["package_id"] == "trusted-local-id"

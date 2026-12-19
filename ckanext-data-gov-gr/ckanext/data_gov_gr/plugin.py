@@ -182,6 +182,7 @@ class DataGovGrPlugin(plugins.SingletonPlugin):
         - ``ckanext.data_gov_gr.contact.gitbook_embed_items`` (contact page GitBook dropdown items as JSON)
         - ``ckanext.data_gov_gr.pages.faq`` (CKAN Pages slug for the FAQ footer link)
         - ``ckanext.data_gov_gr.pages.accessibility_statement`` (CKAN Pages slug for the Accessibility footer link)
+        - ``accessibility.widget.enabled`` (UserWay accessibility widget)
         - ``ckanext.data_gov_gr.dataset.mqa_visibility`` (dataset MQA visibility mode)
         - ``ckanext.data_gov_gr.dataset.mqa_visibility.admin_config_enabled`` (ini-only gate for the admin config field)
         - ``ckanext.data_gov_gr.dataset.mqa_visibility.allowed_values`` (ini-only whitelist for admin config choices)
@@ -248,6 +249,10 @@ class DataGovGrPlugin(plugins.SingletonPlugin):
             'ckanext.data_gov_gr.home.registries.enabled': [ignore_missing, boolean_validator],
             'ckanext.data_gov_gr.home.showcases.ids': [ignore_missing, unicode_safe],
             'ckanext.data_gov_gr.botakis.enabled': [ignore_missing, boolean_validator],
+            # A checked box follows the hidden "false" input in the admin form.
+            'accessibility.widget.enabled': [
+                ignore_missing, helpers._last_config_value, boolean_validator,
+            ],
             'ckanext.data_gov_gr.header.secretariat_logo.enabled': [ignore_missing, boolean_validator],
             'ckanext.data_gov_gr.header.dashboard_activity_count.enabled': [ignore_missing, boolean_validator],
             'ckanext.data_gov_gr.footer.government_logo.enabled': [ignore_missing, boolean_validator],
@@ -629,6 +634,12 @@ class DataGovGrPlugin(plugins.SingletonPlugin):
 
         declaration.declare(root.botakis.enabled, "no").set_description(
             "Enable/disable the Botakis webchat widget."
+        )
+        declaration.declare(key.accessibility.widget.enabled, "false").set_description(
+            "Load the UserWay accessibility widget when an account key is configured."
+        )
+        declaration.declare(key.userway.account.key, "").set_description(
+            "UserWay account key for the accessibility widget. Set in ckan.ini only."
         )
         declaration.declare(root.header.secretariat_logo.enabled, "no").set_description(
             "Show the AI Data Governance Secretariat logo in the header, next to the site logo."

@@ -163,6 +163,16 @@ Optional settings:
     # Προτεραιότητα: ckan.site_logo (uploaded/URL) > logo_preset > site_title κείμενο.
     ckanext.data_gov_gr.header.logo_preset = white-gradient-blue-trimmed-transparent.png
 
+    # Εργαλείο προσβασιμότητας UserWay
+    # Το κλειδί λογαριασμού ορίζεται μόνο στο ckan.ini. Αν λείπει ή είναι κενό,
+    # το checkbox παραμένει ανενεργό και η πύλη δεν φορτώνει το widget.
+    userway.account.key =
+
+    # Αρχική τιμή για το /ckan-admin/config → Γενικά → Εμφάνιση widget προσβασιμότητας (UserWay).
+    # Η αποθηκευμένη επιλογή υπερισχύει της αρχικής τιμής και εφαρμόζεται
+    # στην επόμενη φόρτωση σελίδας χωρίς επανεκκίνηση του CKAN.
+    accessibility.widget.enabled = false
+
     # Header: λογότυπο Γραμματείας Διακυβέρνησης Δεδομένων AI.
     # Αν είναι yes, εμφανίζεται το λογότυπο της Γραμματείας δεξιά του λογοτύπου data.gov.gr
     # στο header, με λευκή κάθετη γραμμή ως διαχωριστικό.

@@ -11,6 +11,7 @@ from ckantoolkit import config
 import ckan.plugins.toolkit as toolkit
 
 from ckanext.harvest.harvesters import HarvesterBase
+from ckanext.harvest.harvesters.base import HarvestPackageOwnershipError
 from ckanext.harvest.model import HarvestObject
 
 from ckanext.dcat.interfaces import IDCATRDFHarvester
@@ -177,22 +178,16 @@ class DCATHarvester(HarvesterBase):
 
         return datasets
 
-    def _get_existing_dataset(self, guid):
-        '''
-        Checks if a dataset with a certain guid extra already exists
-
-        Returns a dict as the ones returned by package_show
-        '''
-
-        datasets = self._read_datasets_from_db(guid)
-
-        if not datasets:
+    def _get_source_owned_existing_dataset(self, harvest_object):
+        try:
+            return self._find_existing_package({}, harvest_object)
+        except p.toolkit.ObjectNotFound:
+            # Σε πρώτη εισαγωγή το GUID χρησιμοποιείται μόνο για εντοπισμό σύγκρουσης.
+            if self._read_datasets_from_db(harvest_object.guid):
+                raise HarvestPackageOwnershipError(
+                    'DCAT GUID collision denied (source=%s guid=%s)' %
+                    (self._harvest_source_id(harvest_object), harvest_object.guid))
             return None
-        elif len(datasets) > 1:
-            log.error('Found more than one dataset with the same guid: {0}'
-                      .format(guid))
-
-        return p.toolkit.get_action('package_show')({}, {'id': datasets[0][0]})
 
     # Start hooks
 

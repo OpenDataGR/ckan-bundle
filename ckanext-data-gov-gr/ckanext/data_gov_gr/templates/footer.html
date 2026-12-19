@@ -136,7 +136,7 @@
 
   <!-- accessibility widget -->
   {% if h.get_config_as_bool('accessibility.widget.enabled') %}
-    {% set userway_account = config.get('userway.account.key') %}
+    {% set userway_account = (config.get('userway.account.key') or '').strip() %}
     {% if userway_account %}
       <script src="https://cdn.userway.org/widget.js" data-account="{{ userway_account }}" defer></script>
     {% endif %}

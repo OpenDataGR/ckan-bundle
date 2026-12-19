@@ -1,11 +1,12 @@
 # -*- coding: utf-8 -*-
 
+import calendar
+import datetime
 import hashlib
 import html
 import json
-
 import logging
-import datetime
+from zoneinfo import ZoneInfo
 
 import sqlalchemy as sa
 from ckantoolkit import config
@@ -541,28 +542,28 @@ def harvest_objects_import(context, data_dict):
 
 
 def _calculate_next_run(frequency):
-
-    now = datetime.datetime.utcnow()
+    """Επιστρέφει την επόμενη εκτέλεση σε UTC χωρίς tzinfo, όπως αποθηκεύεται στο next_run."""
+    now = datetime.datetime.now(datetime.timezone.utc)
     if frequency == 'ALWAYS':
-        return now
-    if frequency == 'WEEKLY':
-        return now + datetime.timedelta(weeks=1)
-    if frequency == 'BIWEEKLY':
-        return now + datetime.timedelta(weeks=2)
+        return now.replace(tzinfo=None)
+
+    athens = ZoneInfo('Europe/Athens')
+    today = now.astimezone(athens).date()
     if frequency == 'DAILY':
-        return now + datetime.timedelta(days=1)
-    if frequency == 'MONTHLY':
-        if now.month in (4, 6, 9, 11):
-            days = 30
-        elif now.month == 2:
-            if now.year % 4 == 0:
-                days = 29
-            else:
-                days = 28
-        else:
-            days = 31
-        return now + datetime.timedelta(days=days)
-    raise Exception('Frequency {freq} not recognised'.format(freq=frequency))
+        days = 1
+    elif frequency == 'WEEKLY':
+        days = 7
+    elif frequency == 'BIWEEKLY':
+        days = 14
+    elif frequency == 'MONTHLY':
+        days = calendar.monthrange(today.year, today.month)[1]
+    else:
+        raise Exception('Frequency {freq} not recognised'.format(freq=frequency))
+
+    # Ορίζουμε τις 18:00 στην ημερομηνία εκτέλεσης ώστε να ισχύει η σωστή θερινή ή χειμερινή ώρα.
+    run_date = today + datetime.timedelta(days=days)
+    next_run = datetime.datetime.combine(run_date, datetime.time(18), tzinfo=athens)
+    return next_run.astimezone(datetime.timezone.utc).replace(tzinfo=None)
 
 
 def _make_scheduled_jobs(context, data_dict):
@@ -574,7 +575,7 @@ def _make_scheduled_jobs(context, data_dict):
     for source in sources:
         data_dict = {'source_id': source.id, 'run': True}
         try:
-            get_action('harvest_job_create')(context, data_dict)
+            get_action('harvest_job_create')(toolkit.fresh_context(context), data_dict)
         except HarvestJobExists:
             log.info('Trying to rerun job for %s skipping', source.id)
 

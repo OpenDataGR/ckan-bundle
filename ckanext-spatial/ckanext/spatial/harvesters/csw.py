@@ -124,18 +124,10 @@ class CSWHarvester(SpatialHarvester, SingletonPlugin):
                                 extras=[HOExtra(key='status', value='change')])
             obj.save()
             ids.append(obj.id)
-        for guid in delete:
-            obj = HarvestObject(guid=guid, job=harvest_job,
-                                package_id=guid_to_package_id[guid],
-                                extras=[HOExtra(key='status', value='delete')])
-            model.Session.query(HarvestObject). \
-                filter_by(guid=guid). \
-                update({'current': False}, False)
-            obj.save()
-            ids.append(obj.id)
+        # OD-456. Η απουσία από τον κατάλογο δεν αλλάζει το current.
 
         log.info(
-            '[CSW] Gather completed: total=%d new=%d change=%d delete=%d',
+            '[CSW] Gather completed: total=%d new=%d change=%d missing=%d',
             len(ids),
             len(new),
             len(change),

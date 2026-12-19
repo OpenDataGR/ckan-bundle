@@ -133,7 +133,7 @@ class CKANHarvester(HarvesterBase):
                 for group_name_or_id in config_obj['default_groups']:
                     try:
                         group = get_action('group_show')(
-                            context, {'id': group_name_or_id})
+                            toolkit.fresh_context(context), {'id': group_name_or_id})
                         # save the dict to the config object, as we'll need it
                         # in the import_stage of every dataset
                         config_obj['default_group_dicts'].append(group)
@@ -173,6 +173,11 @@ class CKANHarvester(HarvesterBase):
             raise e
 
         return config
+
+    def _uses_remote_orgs(self, obj):
+        # Η ρύθμιση αφορά μόνο τις ροές εισαγωγής οργανισμών του CKAN.
+        config = json.loads(obj.source.config or '{}')
+        return config.get('remote_orgs') in ('only_local', 'create')
 
     def modify_package_dict(self, package_dict, harvest_object):
         '''
@@ -376,7 +381,7 @@ class CKANHarvester(HarvesterBase):
         log.debug('In CKANHarvester import_stage')
 
         base_context = {'model': model, 'session': model.Session,
-                        'user': self._get_user_name()}
+                        'user': self._get_user_name(), 'defer_commit': True}
         if not harvest_object:
             log.error('No harvest object received')
             return False
@@ -391,6 +396,21 @@ class CKANHarvester(HarvesterBase):
 
         try:
             package_dict = json.loads(harvest_object.content)
+
+            remote_package_id = package_dict.get('id')
+            if not remote_package_id or remote_package_id != harvest_object.guid:
+                message = (
+                    'Remote package id / HarvestObject GUID mismatch denied '
+                    '(source=%s object=%s guid=%s remote_id=%s)' % (
+                        getattr(harvest_object, 'harvest_source_id', None),
+                        harvest_object.id,
+                        harvest_object.guid,
+                        remote_package_id,
+                    )
+                )
+                log.warning(message)
+                self._save_object_error(message, harvest_object, 'Import')
+                return False
 
             if package_dict.get('type') == 'harvest':
                 log.warn('Remote dataset is a harvest source, ignoring...')
@@ -420,14 +440,14 @@ class CKANHarvester(HarvesterBase):
                         try:
                             if 'id' in group_:
                                 data_dict = {'id': group_['id']}
-                                group = get_action('group_show')(base_context.copy(), data_dict)
+                                group = get_action('group_show')(toolkit.fresh_context(base_context), data_dict)
                             else:
                                 raise NotFound
 
                         except NotFound:
                             if 'name' in group_:
                                 data_dict = {'id': group_['name']}
-                                group = get_action('group_show')(base_context.copy(), data_dict)
+                                group = get_action('group_show')(toolkit.fresh_context(base_context), data_dict)
                             else:
                                 raise NotFound
                         # Found local group
@@ -445,15 +465,14 @@ class CKANHarvester(HarvesterBase):
                             for key in ['packages', 'created', 'users', 'groups', 'tags', 'extras', 'display_name']:
                                 group.pop(key, None)
 
-                            get_action('group_create')(base_context.copy(), group)
+                            get_action('group_create')(toolkit.fresh_context(base_context), group)
                             log.info('Group %s has been newly created', group_)
                             validated_groups.append({'id': group['id'], 'name': group['name']})
 
                 package_dict['groups'] = validated_groups
 
             # Local harvest source organization
-            source_dataset = get_action('package_show')(base_context.copy(), {'id': harvest_object.source.id})
-            local_org = source_dataset.get('owner_org')
+            local_org = self._source_owner_org(harvest_object)
 
             remote_orgs = self.config.get('remote_orgs', None)
 
@@ -471,7 +490,7 @@ class CKANHarvester(HarvesterBase):
                 if remote_org:
                     try:
                         data_dict = {'id': remote_org}
-                        org = get_action('organization_show')(base_context.copy(), data_dict)
+                        org = get_action('organization_show')(toolkit.fresh_context(base_context), data_dict)
                         validated_org = org['id']
                     except NotFound:
                         log.info('Organization %s is not available', remote_org)
@@ -487,10 +506,10 @@ class CKANHarvester(HarvesterBase):
                                 for key in ['packages', 'created', 'users', 'groups', 'tags',
                                             'extras', 'display_name', 'type']:
                                     org.pop(key, None)
-                                get_action('organization_create')(base_context.copy(), org)
+                                get_action('organization_create')(toolkit.fresh_context(base_context), org)
                                 log.info('Organization %s has been newly created', remote_org)
                                 validated_org = org['id']
-                            except (RemoteResourceError, ValidationError):
+                            except RemoteResourceError:
                                 log.error('Could not get remote org %s', remote_org)
 
                 package_dict['owner_org'] = validated_org or local_org
@@ -552,10 +571,12 @@ class CKANHarvester(HarvesterBase):
 
             return result
         except ValidationError as e:
+            model.Session.rollback()
             self._save_object_error('Invalid package with GUID %s: %r' %
                                     (harvest_object.guid, e.error_dict),
                                     harvest_object, 'Import')
         except Exception as e:
+            model.Session.rollback()
             self._save_object_error('%s' % e, harvest_object, 'Import')
 
 

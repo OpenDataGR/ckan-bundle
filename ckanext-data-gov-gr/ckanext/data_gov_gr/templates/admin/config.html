@@ -120,6 +120,36 @@
               });
             </script>
 
+          {% set userway_setting = 'accessibility.widget.enabled' %}
+          {% set userway_account = (config.get('userway.account.key') or '').strip() %}
+          {% set userway_enabled = h.get_config_as_bool(userway_setting, False) %}
+          {% set userway_attrs = {'aria-describedby': 'userway-help'} %}
+          {% if userway_account %}
+            {{ form.hidden(userway_setting, 'false') }}
+            {% if errors and userway_setting in data %}
+              {% set userway_enabled = data.getlist(userway_setting)|last == 'true' %}
+            {% endif %}
+          {% else %}
+            {% set userway_attrs = dict(userway_attrs, disabled='disabled') %}
+          {% endif %}
+          {% call form.checkbox(
+            userway_setting,
+            id='field-' ~ userway_setting,
+            label=_('Εμφάνιση widget προσβασιμότητας (UserWay)'),
+            value='true',
+            checked=userway_account and userway_enabled,
+            attrs=userway_attrs,
+            error=errors.get(userway_setting)
+          ) %}
+            <p class="help-block" id="userway-help">
+              {% if userway_account %}
+                {{ _('Όταν είναι ενεργό, το UserWay φορτώνεται σε όλες τις σελίδες της πύλης.') }}
+              {% else %}
+                {{ _('Για να ενεργοποιήσετε το UserWay, ορίστε το userway.account.key στο ckan.ini.') }}
+              {% endif %}
+            </p>
+          {% endcall %}
+
           <hr>
           <h4>{{ _('MQA') }}</h4>
 
@@ -2088,6 +2118,7 @@
         <li><strong>{{ _('Site Title') }}:</strong> {{ _('Ο τίτλος της πύλης, όπως εμφανίζεται στην κεφαλίδα και σε διάφορα σημεία του CKAN.') }}</li>
         <li><strong>{{ _('Site logo') }}:</strong> {{ _('Το λογότυπο που εμφανίζεται στην κεφαλίδα όλων των σελίδων της πύλης (μπορεί να δοθεί ως URL ή να ανέβει ως εικόνα).') }}</li>
         <li><strong>{{ _('Εμφάνιση Botaki (webchat)') }}:</strong> {{ _('Ενεργοποιεί/απενεργοποιεί την εμφάνιση του Botaki στο site.') }}</li>
+        <li><strong>{{ _('Εμφάνιση widget προσβασιμότητας (UserWay)') }}</strong> {{ _('Η αλλαγή ισχύει από την επόμενη φόρτωση σελίδας μετά την αποθήκευση. Το κλειδί λογαριασμού ορίζεται στο ckan.ini.') }}</li>
         <li><strong>{{ _('Μέγιστος αριθμός GeoJSON features στο preview') }}:</strong> {{ _('Ορίζει πόσα GeoJSON features θα αποδοθούν στον χάρτη προεπισκόπησης. Αν το αρχείο έχει περισσότερα, εμφανίζεται μόνο ασφαλές υποσύνολο με προειδοποίηση, χωρίς να επηρεάζεται η λήψη του αρχείου.') }}</li>
         <li><strong>{{ _('Μέγιστος αριθμός σημείων συντεταγμένων στο GeoJSON preview') }}:</strong> {{ _('Ορίζει το μέγιστο πλήθος coordinate positions που θα σταλούν στο Leaflet. Προστατεύει τον browser από βαριές γραμμές ή πολύγωνα με πολλά σημεία.') }}</li>
         <li><strong>{{ _('Μέγιστο μέγεθος απόκρισης service proxy (MB)') }}:</strong> {{ _('Ορίζει πόσα MB μπορεί να ανακτήσει το geoview service proxy για WMS/WFS/WMTS responses, όπως GetCapabilities. Αυξήστε το όταν μεγάλα WMS capabilities κόβονται με μήνυμα «Content is too large to be proxied».') }}</li>

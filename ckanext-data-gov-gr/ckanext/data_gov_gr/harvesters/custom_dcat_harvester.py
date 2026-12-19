@@ -11,6 +11,7 @@ from ckan import model
 from ckan.lib.munge import munge_title_to_name
 from ckanext.dcat.profiles import DCAT, FOAF
 from ckanext.dcat.harvesters.rdf import DCATRDFHarvester
+from ckanext.harvest.harvesters.base import HarvestPackageOwnershipError
 from ckanext.harvest.interfaces import IHarvester
 from ckanext.harvest.model import HarvestObject
 import ckan.plugins as plugins
@@ -469,12 +470,13 @@ class CustomDcatHarvester(DCATRDFHarvester, IHarvester):
 
             # Data-service creation from DCAT accessService
             self._enrich_access_services_from_harvest_content(package_dict, harvest_object)
-            self._process_data_services(package_dict, harvest_config, harvest_object)
-
-            log.info(f"Custom mapping applied to dataset: {package_dict.get('name', 'unknown')}")
-
+        except HarvestPackageOwnershipError:
+            raise
         except Exception as e:
             log.error(f"Error applying custom mapping: {e}", exc_info=True)
+        else:
+            # Η απόρριψη ιδιοκτησίας ενός data service φτάνει στο rollback του RDF importer.
+            self._process_data_services(package_dict, harvest_config, harvest_object)
 
         return package_dict
 
@@ -1747,158 +1749,149 @@ class CustomDcatHarvester(DCATRDFHarvester, IHarvester):
         self._enrich_access_services_from_graph(package_dict, parser.g)
 
     def _process_data_services(self, package_dict, harvest_config, harvest_object):
-        try:
-            log.debug("[DATA.GOV.GR HARVESTER] _process_data_services called for dataset '%s'",
-                      package_dict.get('name', 'unknown'))
+        if not harvest_config.get('include_data_services'):
+            return
 
-            if not harvest_config.get('include_data_services'):
-                return
+        # Reset cache per harvest job — gather and fetch/import run in
+        # separate processes, so the gather_stage reset doesn't reach here.
+        job_id = getattr(harvest_object, 'harvest_job_id', None)
+        if not hasattr(self, '_data_service_cache') or getattr(self, '_ds_cache_job_id', None) != job_id:
+            self._data_service_cache = {}
+            self._ds_cache_job_id = job_id
 
-            # Reset cache per harvest job — gather and fetch/import run in
-            # separate processes, so the gather_stage reset doesn't reach here.
-            job_id = getattr(harvest_object, 'harvest_job_id', None)
-            if not hasattr(self, '_data_service_cache') or getattr(self, '_ds_cache_job_id', None) != job_id:
-                self._data_service_cache = {}
-                self._ds_cache_job_id = job_id
+        prefix = harvest_config.get('data_service_name_prefix')
+        if not isinstance(prefix, str) or not prefix.strip():
+            log.warning("[DATA.GOV.GR HARVESTER] include_data_services is true but data_service_name_prefix is missing")
+            return
+        prefix = prefix.strip()
 
-            prefix = harvest_config.get('data_service_name_prefix')
-            if not isinstance(prefix, str) or not prefix.strip():
-                log.warning("[DATA.GOV.GR HARVESTER] include_data_services is true but data_service_name_prefix is missing")
-                return
-            prefix = prefix.strip()
+        self._bind_dataset_owner_to_source(harvest_object, package_dict)
+        owner_org = package_dict.get('owner_org')
+        if not owner_org:
+            log.warning("[DATA.GOV.GR HARVESTER] Cannot create data-services: dataset has no owner_org")
+            return
 
-            owner_org = package_dict.get('owner_org')
-            if not owner_org:
-                log.warning("[DATA.GOV.GR HARVESTER] Cannot create data-services: dataset has no owner_org")
-                return
+        resources = package_dict.get('resources')
+        if not isinstance(resources, list):
+            return
 
-            resources = package_dict.get('resources')
-            if not isinstance(resources, list):
-                return
+        for resource in resources:
+            if not isinstance(resource, dict):
+                continue
 
-            for resource in resources:
-                if not isinstance(resource, dict):
+            raw = resource.get('access_services')
+            if not raw:
+                continue
+
+            if isinstance(raw, list):
+                access_service_list = raw
+            elif isinstance(raw, str):
+                try:
+                    access_service_list = json.loads(raw)
+                except (json.JSONDecodeError, TypeError):
+                    log.warning("[DATA.GOV.GR HARVESTER] Failed to parse access_services JSON for resource '%s'",
+                                resource.get('name', 'unnamed'))
+                    continue
+            else:
+                continue
+
+            if not isinstance(access_service_list, list):
+                continue
+
+            updated = False
+            for service_dict in access_service_list:
+                if not isinstance(service_dict, dict):
                     continue
 
-                raw = resource.get('access_services')
-                if not raw:
-                    continue
-
-                if isinstance(raw, list):
-                    access_service_list = raw
-                elif isinstance(raw, str):
-                    try:
-                        access_service_list = json.loads(raw)
-                    except (json.JSONDecodeError, TypeError):
-                        log.warning("[DATA.GOV.GR HARVESTER] Failed to parse access_services JSON for resource '%s'",
-                                    resource.get('name', 'unnamed'))
-                        continue
-                else:
-                    continue
-
-                if not isinstance(access_service_list, list):
-                    continue
-
-                updated = False
-                for service_dict in access_service_list:
-                    if not isinstance(service_dict, dict):
-                        continue
-
+                # Κάθε service γράφεται με δικό του commit. Σφάλμα σε ένα service δεν
+                # μπλοκάρει το dataset· η απόρριψη ιδιοκτησίας όμως το μπλοκάρει.
+                try:
                     result = self._create_or_find_data_service(service_dict, prefix, owner_org, harvest_config)
-                    if result:
-                        site_url = toolkit.config.get('ckan.site_url', '').rstrip('/')
-                        ds_name = result.get('name', '')
-                        service_dict['uri'] = f"{site_url}/data-service/{ds_name}"
-                        updated = True
+                except HarvestPackageOwnershipError:
+                    raise
+                except Exception:
+                    model.Session.rollback()
+                    log.exception("[DATA.GOV.GR HARVESTER] Error processing data-service for dataset '%s'",
+                                  package_dict.get('name', ''))
+                    continue
+                if result:
+                    site_url = toolkit.config.get('ckan.site_url', '').rstrip('/')
+                    ds_name = result.get('name', '')
+                    service_dict['uri'] = f"{site_url}/data-service/{ds_name}"
+                    updated = True
 
-                if updated:
-                    if isinstance(raw, list):
-                        resource['access_services'] = access_service_list
-                    else:
-                        resource['access_services'] = json.dumps(access_service_list)
-
-        except Exception as e:
-            log.error("[DATA.GOV.GR HARVESTER] Error processing data-services: %s", e, exc_info=True)
+            if updated:
+                if isinstance(raw, list):
+                    resource['access_services'] = access_service_list
+                else:
+                    resource['access_services'] = json.dumps(access_service_list)
 
     def _create_or_find_data_service(self, access_service_dict, prefix, owner_org, harvest_config=None):
-        try:
-            endpoint_urls = access_service_dict.get('endpoint_url', [])
-            if isinstance(endpoint_urls, str):
-                endpoint_urls = [endpoint_urls]
-            if not endpoint_urls:
-                return None
+        endpoint_urls = access_service_dict.get('endpoint_url', [])
+        if isinstance(endpoint_urls, str):
+            endpoint_urls = [endpoint_urls]
+        if not endpoint_urls:
+            return None
 
-            first_endpoint = endpoint_urls[0]
-            url_hash = hashlib.md5(first_endpoint.encode('utf-8')).hexdigest()[:12]
-            ds_name = '{}-{}'.format(prefix, url_hash)
-
-            cached = self._data_service_cache.get(ds_name)
-            if cached:
-                log.debug("[DATA.GOV.GR HARVESTER] Data-service cache hit: %s", ds_name)
+        first_endpoint = endpoint_urls[0]
+        url_hash = hashlib.md5(first_endpoint.encode('utf-8')).hexdigest()[:12]
+        ds_name = '{}-{}'.format(prefix, url_hash)
+        cache_key = (owner_org, ds_name)
+        cached = self._data_service_cache.get(cache_key)
+        if cached:
+            # Προηγούμενο import του ίδιου job μπορεί να έκανε rollback ή μεταφορά.
+            if model.Session.query(model.Package.id).filter_by(
+                    id=cached['id'], type='data-service', state='active',
+                    owner_org=owner_org).first():
                 return cached
+            del self._data_service_cache[cache_key]
 
-            base_context = {'model': model, 'session': model.Session, 'user': self._get_user_name(), 'ignore_auth': True}
+        context = {'model': model, 'session': model.Session, 'user': self._get_user_name(),
+                   'ignore_auth': True}
+        match = model.Package.get(ds_name)
+        if not match:
+            from ckan.model import PackageExtra
+            match = (
+                model.Session.query(model.Package)
+                .join(PackageExtra, PackageExtra.package_id == model.Package.id)
+                .filter(model.Package.type == 'data-service',
+                        model.Package.state == 'active',
+                        model.Package.owner_org == owner_org,
+                        PackageExtra.key == 'endpoint_url',
+                        PackageExtra.value.contains(first_endpoint))
+                .first()
+            )
+        if match:
+            service = self._package_show_by_id(match.id)
+            self._assert_data_service_owned_by_org(service, owner_org, 'name=%s' % ds_name)
+            changed = self._apply_data_service_harvested_fields(service, access_service_dict)
+            if self._ensure_data_service_defaults(service, harvest_config):
+                changed = True
+            if service.get('state') == 'deleted':
+                self._reactivate_package(match)
+                service['state'] = 'active'
+                changed = True
+            if changed:
+                toolkit.get_action('package_update')(toolkit.fresh_context(context), service)
+        else:
+            service = self._build_data_service_dict(access_service_dict, ds_name, owner_org)
+            self._apply_data_service_default_tags(service, harvest_config)
+            self._apply_data_service_default_fields(service, harvest_config)
+            service = toolkit.get_action('package_create')(toolkit.fresh_context(context), service)
 
-            # Dedup level 1: by name
-            try:
-                existing = toolkit.get_action('package_show')(
-                    toolkit.fresh_context(base_context), {'id': ds_name})
-                if existing:
-                    if existing.get('state') == 'deleted':
-                        existing['state'] = 'active'
-                        toolkit.get_action('package_update')(
-                            toolkit.fresh_context(base_context), existing)
-                        log.info("[DATA.GOV.GR HARVESTER] Re-activated deleted data-service: %s", ds_name)
-                    else:
-                        log.debug("[DATA.GOV.GR HARVESTER] Data-service already exists (by name): %s", ds_name)
-                    self._sync_existing_data_service(existing, access_service_dict, base_context)
-                    self._ensure_data_service_defaults(existing, harvest_config, base_context)
-                    self._data_service_cache[ds_name] = existing
-                    return existing
-            except toolkit.ObjectNotFound:
-                pass
+        self._data_service_cache[cache_key] = service
+        return service
 
-            # Dedup level 2: by endpoint_url in package_extra
-            try:
-                from ckan.model import PackageExtra
-                match = (
-                    model.Session.query(model.Package)
-                    .join(PackageExtra, PackageExtra.package_id == model.Package.id)
-                    .filter(model.Package.type == 'data-service')
-                    .filter(model.Package.state == 'active')
-                    .filter(PackageExtra.key == 'endpoint_url')
-                    .filter(PackageExtra.value.contains(first_endpoint))
-                    .first()
-                )
-                if match:
-                    existing = toolkit.get_action('package_show')(
-                        toolkit.fresh_context(base_context), {'id': match.id})
-                    log.debug("[DATA.GOV.GR HARVESTER] Data-service already exists (by endpoint): %s", match.name)
-                    self._sync_existing_data_service(existing, access_service_dict, base_context)
-                    self._ensure_data_service_defaults(existing, harvest_config, base_context)
-                    self._data_service_cache[ds_name] = existing
-                    return existing
-            except Exception as e:
-                log.debug("[DATA.GOV.GR HARVESTER] Endpoint dedup query failed: %s", e)
-
-            # Create new data-service
-            ds_dict = self._build_data_service_dict(access_service_dict, ds_name, owner_org)
-            if harvest_config:
-                self._apply_data_service_default_tags(ds_dict, harvest_config)
-                self._apply_data_service_default_fields(ds_dict, harvest_config)
-            created = toolkit.get_action('package_create')(
-                toolkit.fresh_context(base_context), ds_dict)
-            log.info("[DATA.GOV.GR HARVESTER] Created data-service: %s (title: %s)", ds_name, ds_dict.get('title', ''))
-            self._data_service_cache[ds_name] = created
-            return created
-
-        except toolkit.ValidationError as e:
-            log.error("[DATA.GOV.GR HARVESTER] Validation error creating data-service '%s': %s",
-                      access_service_dict.get('title', 'unknown'), e.error_dict)
-            return None
-        except Exception as e:
-            log.error("[DATA.GOV.GR HARVESTER] Error creating/finding data-service: %s", e, exc_info=True)
-            return None
+    def _assert_data_service_owned_by_org(self, existing, owner_org, identity):
+        if existing.get('type') != 'data-service':
+            raise HarvestPackageOwnershipError(
+                'Data-service identity collision denied (%s package_id=%s package_type=%s)'
+                % (identity, existing.get('id'), existing.get('type')))
+        if existing.get('owner_org') != owner_org:
+            raise HarvestPackageOwnershipError(
+                'Cross-organization data-service update denied '
+                '(%s package_id=%s expected_owner_org=%s actual_owner_org=%s)'
+                % (identity, existing.get('id'), owner_org, existing.get('owner_org')))
 
     def _get_default_data_service_tags(self, harvest_config):
         if not harvest_config:
@@ -1951,11 +1944,11 @@ class CustomDcatHarvester(DCATRDFHarvester, IHarvester):
         for field_name, value in defaults.items():
             if not isinstance(field_name, str) or not field_name.strip():
                 continue
-            if ds_dict.get(field_name):
+            if field_name in ('id', 'state') or ds_dict.get(field_name):
                 continue
             ds_dict[field_name] = value
 
-    def _ensure_data_service_defaults(self, existing, harvest_config, base_context):
+    def _ensure_data_service_defaults(self, existing, harvest_config):
         if not harvest_config:
             return
 
@@ -1984,18 +1977,12 @@ class CustomDcatHarvester(DCATRDFHarvester, IHarvester):
             for field_name, value in defaults.items():
                 if not isinstance(field_name, str) or not field_name.strip():
                     continue
-                if existing.get(field_name):
+                if field_name in ('id', 'state') or existing.get(field_name):
                     continue
                 existing[field_name] = value
                 updated = True
 
-        if not updated:
-            return
-
-        toolkit.get_action('package_update')(
-            toolkit.fresh_context(base_context), existing)
-        log.info("[DATA.GOV.GR HARVESTER] Updated defaults on existing data-service %s",
-                 existing.get('name', ''))
+        return updated
 
     def _apply_data_service_harvested_fields(self, ds_dict, access_service_dict):
         if not isinstance(ds_dict, dict) or not isinstance(access_service_dict, dict):
@@ -2034,18 +2021,6 @@ class CustomDcatHarvester(DCATRDFHarvester, IHarvester):
                 changed = True
 
         return changed
-
-    def _sync_existing_data_service(self, existing, access_service_dict, base_context):
-        if not existing:
-            return
-
-        if not self._apply_data_service_harvested_fields(existing, access_service_dict):
-            return
-
-        toolkit.get_action('package_update')(
-            toolkit.fresh_context(base_context), existing)
-        log.info("[DATA.GOV.GR HARVESTER] Synced harvested fields on existing data-service %s",
-                 existing.get('name', ''))
 
     def _build_data_service_dict(self, access_service_dict, name, owner_org):
         endpoint_urls = access_service_dict.get('endpoint_url', [])
