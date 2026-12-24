@@ -10,6 +10,7 @@ from ckan.common import config, _
 from ckan.plugins.toolkit import abort, get_action, c
 from ckan.types import Context, DataDict
 from ckanext.resourceproxy import preview, safe_http
+from ckanext.resourceproxy.response_policy import RESOURCE_MODE, Inspection, inspect_geojson
 
 log = getLogger(__name__)
 
@@ -32,6 +33,9 @@ def proxy_resource(context: Context, data_dict: DataDict):
     proxy = config.get('ckan.download_proxy')
     user_agent = config.get('ckan.resource_proxy.user_agent')
     headers = {'User-Agent': str(user_agent)} if user_agent else {}
+    mode = config.get(RESOURCE_MODE, "audit")
+    inspection = Inspection("resource", "geojson", ("geojson",), inspect_geojson,
+                            resource_format=resource.get("format") or "")
 
     try:
         configured = config.get('ckan.resource_proxy.blocked_networks')
@@ -39,7 +43,7 @@ def proxy_resource(context: Context, data_dict: DataDict):
         exceptions = preview.allowed_ports(config.get('ckan.resource_proxy.allowed_host_ports'))
         options = dict(url=url, timeout=timeout, headers=headers, blocked_networks=networks,
                        allowed_host_ports=exceptions, proxy=proxy, max_file_size=max_file_size,
-                       chunk_size=config['ckan.resource_proxy.chunk_size'])
+                       chunk_size=config['ckan.resource_proxy.chunk_size'], inspection=inspection)
         content_type, _encoding, body = preview.run_preview(
             safe_http.fetch_preview, options, config.get('ckan.resource_proxy.total_timeout', 100))
     except (ValueError, TypeError):
@@ -48,10 +52,11 @@ def proxy_resource(context: Context, data_dict: DataDict):
     except preview.PreviewError as exc:
         log.warning("Resource proxy resource=%s host=%s port=%s elapsed=%.3fs status=%s reason=%s",
                     resource_id, exc.host, exc.port, exc.elapsed, exc.status, exc.reason)
+        error = inspection.transport_error(resource_id, mode, exc)
+        if error is not None:
+            return error
         return abort(exc.status, detail=str(exc))
-    response = make_response(body)
-    response.headers['content-type'] = content_type
-    return response
+    return inspection.respond(resource_id, mode, make_response(body), content_type)
 
 
 def proxy_view(id: str, resource_id: str):

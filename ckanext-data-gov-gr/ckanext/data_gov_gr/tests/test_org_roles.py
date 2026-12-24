@@ -2,6 +2,8 @@
 Tests για τους ρόλους φορέα «Κεντρικός Διαχειριστής» (central_admin) και
 «ΥΧΔ - DGO» (dgo).
 """
+from unittest.mock import patch
+
 import pytest
 
 import ckan.authz as authz
@@ -27,8 +29,10 @@ def clean_db(reset_db, migrate_db_for):
     # Όπως στα tests του ckanext-activity: το reset δεν εφαρμόζει τα
     # migrations των plugins
     reset_db()
-    migrate_db_for("activity")
-    migrate_db_for("harvest")
+    # Keep Alembic from disabling loggers used by later tests.
+    with patch("logging.config.fileConfig"):
+        migrate_db_for("activity")
+        migrate_db_for("harvest")
 
 
 @pytest.fixture

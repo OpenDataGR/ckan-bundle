@@ -11,6 +11,7 @@ import ckan.plugins as p
 import ckan.lib.datapreview as datapreview
 from ckan.common import config
 from ckanext.resourceproxy import blueprint
+from ckanext.resourceproxy.response_policy import MODES, RESOURCE_MODE
 
 log = getLogger(__name__)
 
@@ -38,7 +39,7 @@ def get_proxified_resource_url(
             id=data_dict[u'package'][u'name'],
             resource_id=data_dict[u'resource'][u'id']
         )
-        log.info(u'Proxified url is {0}'.format(url))
+        log.info('Proxified url is %s', url)
     return url
 
 
@@ -49,6 +50,15 @@ class ResourceProxy(p.SingletonPlugin):
     """
     p.implements(p.ITemplateHelpers, inherit=True)
     p.implements(p.IBlueprint)
+    p.implements(p.IConfigurer, inherit=True)
+
+    def update_config_schema(self, schema):
+        schema[RESOURCE_MODE] = [
+            p.toolkit.get_validator("ignore_missing"),
+            p.toolkit.get_validator("not_empty"),
+            p.toolkit.get_validator("one_of")(MODES),
+        ]
+        return schema
 
     def get_blueprint(self):
         return blueprint.resource_proxy

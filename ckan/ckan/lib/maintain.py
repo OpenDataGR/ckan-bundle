@@ -74,7 +74,7 @@ def timer(params: Union[Callable[..., Any], list[str]]) -> Callable[..., Any]:
         def wrapped(*args: Any, **kw: Any):
             start = time.time()
             result = fn(*args, **kw)
-            log.info('Timer: %s %.4f' % (fn_name, time.time() - start))
+            log.info('Timer: %s %.4f', fn_name, time.time() - start)
             return result
         return wrapped
 
@@ -82,7 +82,7 @@ def timer(params: Union[Callable[..., Any], list[str]]) -> Callable[..., Any]:
         assert isinstance(params, list)
         # we have a list of parameter names so we want to find if the parameter
         # is a named one and if so store its position
-        args_info = inspect.getargspec(fn)
+        args_info = inspect.getfullargspec(fn)
         params_data = []
         for param in params:
             if param in args_info.args:
@@ -108,7 +108,7 @@ def timer(params: Union[Callable[..., Any], list[str]]) -> Callable[..., Any]:
             start = time.time()
             # call the function
             result = fn(*args, **kw)
-            log.info('Timer: %s %.4f %s' % (fn_name, time.time() - start, p))
+            log.info('Timer: %s %.4f %s', fn_name, time.time() - start, p)
             return result
         return wrapped
     return decorator

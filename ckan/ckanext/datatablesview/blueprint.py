@@ -105,7 +105,7 @@ def ajax(resource_view_id: str):
         if v:
             k = str(request.form[u'columns[%d][name]' % i])
             # replace non-alphanumeric characters with FTS wildcard (_)
-            v = re.sub(r'[^0-9a-zA-Z\-]+', '_', v)
+            v = re.sub(r'[^\w\-]+', '_', v, flags=re.UNICODE)
             # append ':*' so we can do partial FTS searches
             colsearch_dict[k] = v + u':*'
         i += 1
@@ -113,8 +113,10 @@ def ajax(resource_view_id: str):
     if colsearch_dict:
         search_text = json.dumps(colsearch_dict)
     else:
-        search_text = re.sub(r'[^0-9a-zA-Z\-]+', '_',
-                             search_text) + u':*' if search_text else u''
+        # \w με Unicode, ώστε η γενική αναζήτηση να βρίσκει και
+        # ελληνικά, όπως ήδη κάνουν τα φίλτρα ανά στήλη
+        search_text = re.sub(r'[^\w\-]+', '_', search_text, flags=re.UNICODE) \
+            + u':*' if search_text else u''
 
     try:
         response = datastore_search(
@@ -197,15 +199,17 @@ def filtered_download(resource_view_id: str):
             if v:
                 k = column[u'name']
                 # replace non-alphanumeric characters with FTS wildcard (_)
-                v = re.sub(r'[^0-9a-zA-Z\-]+', '_', v)
+                v = re.sub(r'[^\w\-]+', '_', v, flags=re.UNICODE)
                 # append ':*' so we can do partial FTS searches
                 colsearch_dict[k] = v + u':*'
 
     if colsearch_dict:
         search_text = json.dumps(colsearch_dict)
     else:
-        search_text = re.sub(r'[^0-9a-zA-Z\-]+', '_',
-                             search_text) + u':*' if search_text else ''
+        # \w με Unicode, ώστε η γενική αναζήτηση να βρίσκει και
+        # ελληνικά, όπως ήδη κάνουν τα φίλτρα ανά στήλη
+        search_text = re.sub(r'[^\w\-]+', '_', search_text, flags=re.UNICODE) \
+            + u':*' if search_text else ''
 
     return h.redirect_to(
         h.url_for(

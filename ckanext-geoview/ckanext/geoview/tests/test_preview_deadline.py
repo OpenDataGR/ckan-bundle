@@ -8,6 +8,7 @@ from unittest.mock import patch
 import pytest
 
 from ckanext.geoview import preview, safe_http
+from ckanext.geoview.service_policy import service_inspection
 
 
 def fixture_fetch(deadline, report, *, port, **kwargs):
@@ -29,6 +30,20 @@ def ogc_server():
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
+            if self.path.startswith("/valid"):
+                self.send_response(200)
+                self.send_header("Content-Type", "text/xml;charset=UTF-8")
+                self.end_headers()
+                self.wfile.write(
+                    b'<WMS_Capabilities version="1.3.0" xmlns="http://www.opengis.net/wms">'
+                    b'<Capability><Layer/></Capability></WMS_Capabilities>')
+                return
+            if self.path.startswith("/capabilities"):
+                self.send_response(502)
+                self.send_header("Content-Type", "text/html")
+                self.end_headers()
+                self.wfile.write(b"<html>provider error</html>")
+                return
             if self.path == "/map":
                 self.send_response(200)
                 self.send_header("Content-Type", "image/png")
@@ -78,3 +93,24 @@ def test_wall_deadline_closes_connection_and_next_map_has_own_budget(ogc_server,
     opts["url"] = "http://maps.example.test/map"
     content_type, _, data = preview.run_preview(fixture_fetch, opts, 5)
     assert (content_type, data) == ("image/png", b"tile")
+
+
+def test_supervisor_reports_real_upstream_status(ogc_server):
+    port, _ = ogc_server
+    url = "http://maps.example.test/capabilities?REQUEST=GetCapabilities"
+    inspection = service_inspection("WMS", "GET", url, {}, None)
+    opts = dict(port=port, url=url, method="GET", headers={}, body=None,
+                timeout=(5, 5), max_redirects=5, allowed_host_ports=set(),
+                max_file_size=65536, inspection=inspection)
+    mime, _, body = preview.run_preview(fixture_fetch, opts, 5)
+    assert mime == "text/html" and body == b"<html>provider error</html>"
+    assert (inspection.host, inspection.status) == ("maps.example.test", 502)
+    assert inspection.content.kind == "html"
+    assert inspection.decisions(mime) == ("upstream_status", "upstream_status")
+
+    opts["url"] = url.replace("/capabilities", "/valid")
+    opts["inspection"] = service_inspection("WMS", "GET", opts["url"], {}, None)
+    mime, _, body = preview.run_preview(fixture_fetch, opts, 5)
+    assert mime == "text/xml;charset=UTF-8"
+    assert body.startswith(b"<WMS_Capabilities")
+    assert opts["inspection"].decisions("text/xml") == ("allow", "allow")

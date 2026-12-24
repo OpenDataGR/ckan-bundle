@@ -1071,6 +1071,20 @@ class TestResourceNew(object):
                 status=403,
             )
 
+    def test_edit_resource_for_dataset_that_does_not_exist_404s(
+        self, app, user
+    ):
+        headers = {"Authorization": user["token"]}
+        response = app.get(
+            url_for(
+                "dataset_resource.edit",
+                id="does-not-exist",
+                resource_id="does-not-exist",
+            ),
+            headers=headers,
+        )
+        assert response.status_code == 404
+
 
 @pytest.mark.usefixtures("non_clean_db", "with_plugins")
 class TestResourceDownload(object):
@@ -1094,6 +1108,41 @@ class TestResourceDownload(object):
 
         assert response.headers[u"Content-Type"] == u"text/csv"
 
+    @pytest.mark.parametrize("filename, mimetype", [
+        ("page.html", None),
+        ("image.svg", None),
+        ("page.xhtml", None),
+        ("data.txt", "text/html"),
+    ])
+    def test_resource_download_is_sandboxed(
+            self, create_with_upload, app, filename, mimetype):
+        extras = {"mimetype": mimetype} if mimetype else {}
+        resource = create_with_upload(
+            '<svg xmlns="http://www.w3.org/2000/svg">'
+            '<script>alert(document.domain)</script></svg>',
+            filename,
+            package_id=factories.Dataset()["id"],
+            **extras
+        )
+
+        for name in (filename, None):
+            response = app.get(url_for(
+                "dataset_resource.download",
+                id=resource["package_id"],
+                resource_id=resource["id"],
+                filename=name,
+            ))
+
+            sandbox = [
+                directive.split()
+                for directive in response.headers.get(
+                    "Content-Security-Policy", "").split(";")
+                if directive.split()[:1] == ["sandbox"]
+            ]
+            assert sandbox
+            assert "allow-same-origin" not in sandbox[0]
+            assert response.headers["X-Content-Type-Options"] == "nosniff"
+
 
 @pytest.mark.ckan_config("ckan.plugins", "image_view")
 @pytest.mark.usefixtures("non_clean_db", "with_plugins")
@@ -1116,7 +1165,7 @@ class TestResourceView(object):
         response = app.post(
             url,
             headers={"Authorization": user["token"]},
-            data={"title": "Test Image View"}
+            data={"title": "Test Image View", "view_type": "image_view"}
         )
         assert helpers.body_contains(response, "Test Image View")
 

@@ -158,6 +158,10 @@ aside.secondary {
   min-width: 0;
 }
 
+.dataset-heading .d-flex > a {
+  overflow-wrap: anywhere;
+}
+
 .dataset-copy-wrap,
 .dataset-copy-button {
   flex: 0 0 auto;

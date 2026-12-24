@@ -1,53 +1,11 @@
-"""
-Tests for plugin.py.
+"""Check the helper exposed to CKAN templates by the keycloak plugin."""
 
-Tests are written using the pytest library (https://docs.pytest.org), and you
-should read the testing guidelines in the CKAN docs:
-https://docs.ckan.org/en/2.9/contributing/testing.html
-
-To write tests for your extension you should install the pytest-ckan package:
-
-    pip install pytest-ckan
-
-This will allow you to use CKAN specific fixtures on your tests.
-
-For instance, if your test involves database access you can use `clean_db` to
-reset the database:
-
-    import pytest
-
-    from ckan.tests import factories
-
-    @pytest.mark.usefixtures("clean_db")
-    def test_some_action():
-
-        dataset = factories.Dataset()
-
-        # ...
-
-For functional tests that involve requests to the application, you can use the
-`app` fixture:
-
-    from ckan.plugins import toolkit
-
-    def test_some_endpoint(app):
-
-        url = toolkit.url_for('myblueprint.some_endpoint')
-
-        response = app.get(url)
-
-        assert response.status_code == 200
+import pytest
+import ckan.plugins.toolkit as tk
 
 
-To temporary patch the CKAN configuration for the duration of a test you can use:
-
-    import pytest
-
-    @pytest.mark.ckan_config("ckanext.myext.some_key", "some_value")
-    def test_some_action():
-        pass
-"""
-import ckanext.keycloak.plugin as plugin
-
-def test_plugin():
-    pass
+@pytest.mark.usefixtures("with_plugins")
+@pytest.mark.parametrize("configured, expected", [("true", True), ("false", False)])
+def test_enable_internal_login(monkeypatch, configured, expected):
+    monkeypatch.setitem(tk.config, "ckanext.keycloak.enable_ckan_internal_login", configured)
+    assert tk.h.enable_internal_login() is expected

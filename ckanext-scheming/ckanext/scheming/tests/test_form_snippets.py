@@ -2,6 +2,7 @@ import six
 import pytest
 import bs4
 from ckan.lib.base import render_snippet
+from ckanext.scheming.helpers import scheming_get_preset
 try:
     from jinja2.utils import markupsafe
     Markup = markupsafe.Markup
@@ -24,6 +25,27 @@ def render_form_snippet(name, data=None, extra_args=None, errors=None, **kwargs)
 
 @pytest.mark.usefixtures("with_request_context")
 class TestSelectFormSnippet(object):
+    @pytest.mark.parametrize("use_preset", [True, False], ids=["preset", "template"])
+    def test_searchable_select(self, use_preset):
+        preset = scheming_get_preset("searchable_select")
+        html = render_form_snippet(
+            preset["form_snippet"],
+            choices=[
+                {"value": "csv", "label": "CSV"},
+                {"value": "json", "label": "JSON"},
+            ],
+            data={"test": "json"},
+            **(preset if use_preset else {})
+        )
+        snippet = bs4.BeautifulSoup(html, "html.parser")
+        select = snippet.select_one('select[name="test"]')
+        assert select["data-module"] == "autocomplete"
+        assert select["data-module-tags"] == "false"
+        assert select["data-module-minimum-input-length"] == "0"
+        assert "data-module-minimuminputlength" not in select.attrs
+        assert select.find("option", value="csv").get_text(strip=True) == "CSV"
+        assert select.select_one("option[selected]")["value"] == "json"
+
     def test_choices_visible(self):
         html = render_form_snippet(
             "select.html", choices=[{"value": "one", "label": "One"}]

@@ -14,6 +14,7 @@ from ckan import plugins
 from ckan.logic import get_action
 from ckan.tests import factories as ckan_factories
 
+from ckanext.archiver import default_settings as settings
 from ckanext.archiver import model as archiver_model
 from ckanext.archiver.model import Archival
 
@@ -41,16 +42,12 @@ update_resource.get_logger = get_logger
 update_package.get_logger = get_logger
 
 
+@pytest.mark.usefixtures('with_plugins', 'clean_db')
+@pytest.mark.ckan_config("ckan.plugins", "archiver")
 class TestLinkChecker:
     """
     Tests for link checker task
     """
-
-    @pytest.fixture(autouse=True)
-    @pytest.mark.usefixtures(u"clean_db")
-    @pytest.mark.ckan_config("ckan.plugins", "archiver")
-    def initial_data(self, clean_db):
-        return {}
 
     def test_file_url(self):
         url = u'file:///home/root/test.txt'  # schema not allowed
@@ -138,7 +135,15 @@ class TestLinkChecker:
         assert result
 
 
-@pytest.mark.usefixtures('with_plugins')
+def _uploaded_content(uploads, result):
+    assert len(uploads) == 1
+    blob_path, content = uploads[0]
+    assert result['cache_url'] == config['ckanext-archiver.cache_url_root'] + blob_path
+    assert not os.path.exists(result['saved_file'])
+    return content
+
+
+@pytest.mark.usefixtures('with_plugins', 'azure_uploads')
 @pytest.mark.ckan_config("ckanext-archiver.cache_url_root", "http://localhost:50001/resources/")
 @pytest.mark.ckan_config("ckanext-archiver.max_content_length", 1000000)
 @pytest.mark.ckan_config("ckan.plugins", "testipipe")
@@ -148,7 +153,6 @@ class TestArchiver:
     """
 
     @pytest.fixture(autouse=True)
-    @pytest.mark.usefixtures(u"clean_db")
     def initial_data(cls, clean_db):
         archiver_model.init_tables(model.meta.engine)
         cls.temp_dir = tempfile.mkdtemp()
@@ -189,22 +193,16 @@ class TestArchiver:
         assert result['size'] == len('test')
         from hashlib import sha1
         assert result['hash'] == sha1('test'.encode('utf-8')).hexdigest(), result
-        _remove_archived_file(result.get('cache_filepath'))
 
-    def test_archived_file(self, client):
+    def test_archived_file(self, client, azure_uploads):
         url = client + '/?status=200&content=test&content-type=csv'
         res_id = self._test_resource(url)['id']
         result = json.loads(update_resource(res_id))
 
-        assert result['cache_filepath']
-        assert os.path.exists(result['cache_filepath'])
-
-        with open(result['cache_filepath']) as f:
-            content = f.readlines()
-            assert len(content) == 1
-            assert content[0] == "test"
-
-        _remove_archived_file(result.get('cache_filepath'))
+        blob_path = f"{settings.BLOB_ARCHIVE_DIR}/{res_id[:2]}/{res_id}/resource"
+        assert result['cache_filepath'] == 'resource'
+        assert result['cache_url'] == config['ckanext-archiver.cache_url_root'] + blob_path
+        assert _uploaded_content(azure_uploads, result) == b'test'
 
     def test_update_url_with_unknown_content_type(self, client):
         url = client + '/?content-type=application/foo&content=test'
@@ -213,17 +211,15 @@ class TestArchiver:
         assert result, result
         assert result['mimetype'] == 'application/foo'  # stored from the header
 
-    def test_wms_1_3(self, client):
+    def test_wms_1_3(self, client, azure_uploads):
         url = client + '/WMS_1_3/'
         res_id = self._test_resource(url)['id']
         result = json.loads(update_resource(res_id))
         assert result, result
         assert result['request_type'] == 'WMS 1.3'
 
-        with open(result['cache_filepath']) as f:
-            content = f.read()
-            assert '<WMT_MS_Capabilities' in content, content[:1000]
-        _remove_archived_file(result.get('cache_filepath'))
+        content = _uploaded_content(azure_uploads, result)
+        assert b'<WMT_MS_Capabilities' in content, content[:1000]
 
     def test_update_with_zero_length(self, client):
         url = client + '/?status=200&content-type=csv'
@@ -286,7 +282,7 @@ class TestArchiver:
         assert result
         assert result['url_redirected_to'] == redirect_url
 
-    def test_ipipe_notified(self, client):
+    def test_ipipe_notified(self, client, azure_uploads):
         url = client + '/?status=200&content=test&content-type=csv'
         testipipe = plugins.get_plugin('testipipe')
         testipipe.reset()
@@ -295,6 +291,7 @@ class TestArchiver:
 
         update_resource(res_id, 'queue1')
 
+        assert len(azure_uploads) == 1
         assert len(testipipe.calls) == 1
 
         operation, queue, params = testipipe.calls[0]
@@ -334,8 +331,7 @@ class TestDownload:
     Doesn't need a fake CKAN to get/set the status of.
     '''
     @pytest.fixture(autouse=True)
-    @pytest.mark.usefixtures(u"clean_index")
-    def initialData(cls, clean_db):
+    def initialData(cls, clean_db, clean_index):
         config
         cls.fake_context = {
             'site_url': config.get('ckan.site_url_internally') or config['ckan.site_url'],

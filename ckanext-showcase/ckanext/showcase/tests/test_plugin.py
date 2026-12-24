@@ -2,11 +2,10 @@ from urllib.parse import urlsplit
 
 import pytest
 from bs4 import BeautifulSoup
+from lxml import html
+from werkzeug.datastructures import MultiDict
 
 from ckan.lib.helpers import url_for
-
-
-from ckan.plugins import toolkit as tk
 import ckan.model as model
 
 from ckan.tests import factories, helpers
@@ -117,28 +116,28 @@ class TestShowcaseEditView(object):
         assert "dataset-edit" in response
 
     def test_showcase_edit_redirects_to_showcase_details(self, app):
-        """Editing a showcase redirects to the showcase details page."""
-        if tk.check_ckan_version("2.9"):
-            pytest.skip("submit_and_follow not supported")
-
+        """Renaming a showcase redirects to the same showcase under its new URL."""
         sysadmin = factories.Sysadmin()
-        factories.Dataset(name="my-showcase", type="showcase")
+        showcase = factories.Dataset(name="my-showcase", type="showcase")
+        env = {"REMOTE_USER": sysadmin["name"]}
+        edit_url = url_for("showcase_blueprint.edit", id=showcase["name"])
+        new_name = "my-changed-showcase"
 
-        env = {"REMOTE_USER": sysadmin["name"].encode("ascii")}
-        response = app.get(
-            url=url_for("showcase_edit", id="my-showcase"), extra_environ=env,
+        page = app.get(edit_url, extra_environ=env, status=200, follow_redirects=False)
+        form = html.fromstring(page.body).get_element_by_id("dataset-edit")
+        form.fields["name"] = new_name
+        data = MultiDict(form.form_values())
+        data.add("save", "")
+        response = app.post(
+            edit_url, data=data, extra_environ=env, status=302, follow_redirects=False,
         )
 
-        # edit showcase
-        form = response.forms["dataset-edit"]
-        form["name"] = u"my-changed-showcase"
-        edit_response = helpers.submit_and_follow(app, form, env, "save")
-
-        # Requested page is the showcase read url.
-        assert (
-            url_for("showcase_read", id="my-changed-showcase")
-            == edit_response.request.path
+        assert urlsplit(response.location).path == url_for(
+            "showcase_blueprint.read", id=new_name,
         )
+        app.get(response.location, extra_environ=env, status=200, follow_redirects=False)
+        model.Session.expire_all()
+        assert model.Package.get(showcase["id"]).name == new_name
 
     def test_edit_showcase(self, app):
         sysadmin = factories.Sysadmin()

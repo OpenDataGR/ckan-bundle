@@ -77,7 +77,7 @@ class TestBuildSubject:
 
     @pytest.mark.ckan_config('ckanext.contact.subject', 'TEST SUBJECT')
     @pytest.mark.ckan_config('ckanext.contact.add_timestamp_to_subject', 'false')
-    def test_config_with_timestamp(self):
+    def test_config_without_timestamp(self):
         subject = build_subject()
         assert subject == 'TEST SUBJECT'
 

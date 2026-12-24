@@ -45,3 +45,8 @@ docs/_build/
 
 # IDE
 .vscode/
+
+# Ignore IDE files
+*.iml
+modules.xml
+profiles_settings.xml

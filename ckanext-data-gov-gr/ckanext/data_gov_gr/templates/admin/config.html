@@ -188,6 +188,30 @@
             </script>
 
           <hr>
+          {% set resource_mode = 'ckan.resource_proxy.response_mode' %}
+          {% set service_mode = 'ckanext.geoview.service_proxy.response_mode' %}
+          {% if resource_mode in data or service_mode in data %}
+            <h4>{{ _('Έλεγχος αποκρίσεων προεπισκόπησης') }}</h4>
+            {% set modes = [
+              {'value': 'audit', 'text': _('Μόνο καταγραφή (προσωρινή)')},
+              {'value': 'basic', 'text': _('Βασική προστασία + καταγραφή')},
+              {'value': 'strict', 'text': _('Αυστηρή επικύρωση')}
+            ] %}
+            {% for key, label in [
+              (resource_mode, _('Πόροι GeoJSON (/proxy)')),
+              (service_mode, _('Υπηρεσίες χάρτη (/service_proxy)'))
+            ] if key in data %}
+              {{ form.select(
+                key, id='field-' ~ key, label=label, options=modes,
+                selected=data.get(key) or 'audit', error=errors.get(key),
+                classes=['control-medium']
+              ) }}
+            {% endfor %}
+            <p class="help-block">
+              {{ _('Η καταγραφή δείχνει ποιες αποκρίσεις θα απορρίπτονταν. Η βασική προστασία αποκλείει σφάλματα παρόχων και μη ασφαλές περιεχόμενο. Η αυστηρή επικύρωση ελέγχει επιπλέον τη λειτουργία και τον τύπο της απόκρισης.') }}
+            </p>
+            <hr>
+          {% endif %}
           <h4>{{ _('GeoJSON preview') }}</h4>
 
           {{ form.input(

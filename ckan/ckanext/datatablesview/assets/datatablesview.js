@@ -129,9 +129,35 @@ function validateId (id) {
   return id
 }
 
+// κωδικοποίηση της κατάστασης του πίνακα για το link κοινοποίησης
+// το btoa() δέχεται μόνο Latin-1, οπότε μετατρέπουμε πρώτα το JSON σε UTF-8
+function encodeState (state) {
+  const bytes = new TextEncoder().encode(JSON.stringify(state))
+  const binary = Array.from(bytes, b => String.fromCharCode(b)).join('')
+  return encodeURIComponent(window.btoa(binary))
+}
+
+// αποκωδικοποίηση της κατάστασης από το link κοινοποίησης
+function decodeState (encoded) {
+  // στα παλιά links το «+» δεν ήταν κωδικοποιημένο και διαβάζεται ως κενό
+  const binary = window.atob(encoded.replace(/ /g, '+'))
+  let json
+  try {
+    json = new TextDecoder('utf-8', { fatal: true })
+      .decode(Uint8Array.from(binary, c => c.charCodeAt(0)))
+  } catch (e) {
+    // παλιό link με χαρακτήρες Latin-1
+    json = binary
+  }
+  return JSON.parse(json)
+}
+
 // compile sort & active filters for display in print, clipboard copy & search tooltip
 function filterInfo (dt, noHtml = false, justFilterInfo = false, wrapped = false) {
   let filtermsg = justFilterInfo ? '' : document.getElementById('dtprv_info').innerText
+  // το μήνυμα μπαίνει ως HTML στην εκτύπωση, οπότε οι τιμές που δίνει ο χρήστης
+  // (ή ένα link κοινοποίησης) πρέπει να εμφανίζονται ως απλό κείμενο
+  const text = noHtml ? String : esc
 
   const selinfo = document.getElementsByClassName('select-info')[0]
 
@@ -141,7 +167,7 @@ function filterInfo (dt, noHtml = false, justFilterInfo = false, wrapped = false
 
   // add active filter info to messageTop
   if (gsearchMode === 'table') {
-    filtermsg = filtermsg + '<br/> <b>' + gtableSearchText + ':</b> ' + dt.search()
+    filtermsg = filtermsg + '<br/> <b>' + gtableSearchText + ':</b> ' + text(dt.search())
   } else if (gsearchMode === 'column') {
     let colsearchflag = false
     let colsearchmsg = ''
@@ -151,7 +177,7 @@ function filterInfo (dt, noHtml = false, justFilterInfo = false, wrapped = false
 
       if (colsearch) {
         colsearchflag = true
-        colsearchmsg = colsearchmsg + ' <b>' + colname + ':</b><br/>' + colsearch + ', '
+        colsearchmsg = colsearchmsg + ' <b>' + text(colname) + ':</b><br/>' + text(colsearch) + ', '
       }
     })
     if (colsearchflag) {
@@ -450,6 +476,7 @@ this.ckan.module('datatables_view', function (jQuery) {
         $('<input id="' + colid + '" name="' + colid + '" autosave="' + colid + '"' +
                 placeholderText +
                 ' class="fhead form-control input-sm" type="search" results="10" autocomplete="on" style="width:100%"/>')
+          .attr('aria-label', that._('Filter %(column)s', { column: thecol.dataset.label || colname }))
           .appendTo($(thecol).empty())
           .on('keyup search', function (event) {
             const colSelector = colname + ':name'
@@ -532,7 +559,7 @@ this.ckan.module('datatables_view', function (jQuery) {
           if (state) {
             // if so, try to base64 decode it and parse into object from a json
             try {
-              state = JSON.parse(window.atob(state))
+              state = decodeState(state)
               // now iterate over the object properties and assign any that
               // exist to the current loaded state (skipping "time")
               for (const k in state) {
@@ -623,9 +650,13 @@ this.ckan.module('datatables_view', function (jQuery) {
 
           // add resourceinfo in footer, very useful if this view is embedded
           const resourceInfo = document.getElementById('dtv-resource-info').innerText
-          $('div.resourceinfo').html('<a href="' + resourceurl + '">' +
-            packagename + '&mdash;' + resourcename +
-            '</a> <i class="fa fa-info-circle" title="' + resourceInfo + '"</i>')
+          const resourceLink = $('<a>')
+            .attr('href', resourceurl)
+            .text(packagename + '—' + resourcename)
+          const resourceIcon = $('<i>')
+            .attr('class', 'fa fa-info-circle')
+            .attr('title', resourceInfo)
+          $('div.resourceinfo').empty().append(resourceLink, ' ', resourceIcon)
 
           // if in list/responsive mode, hide search inputs for hidden columns
           if (gcurrentView === 'list') {
@@ -838,7 +869,7 @@ this.ckan.module('datatables_view', function (jQuery) {
           className: 'btn-default',
           action: function (e, dt, node, config) {
             dt.state.save()
-            const sharelink = window.location.href + '?state=' + window.btoa(JSON.stringify(dt.state()))
+            const sharelink = window.location.href + '?state=' + encodeState(dt.state())
             copyLink(dt, sharelink, that._('Share current view'), that._('Copied deeplink to clipboard'))
           }
         }]
@@ -887,16 +918,28 @@ this.ckan.module('datatables_view', function (jQuery) {
         if (!sortOrder.length) {
           return
         }
-        gsortInfo = '<b> ' + that._('Sort') + '</b> <i id="sortinfoicon" class="fa fa-info-circle" title="' +
-            that._('Press SHIFT key while clicking on\nsort control for multi-column sort') + '"</i> : '
+        const sortInfo = $('div.sortinfo').empty()
+        const sortLabel = $('<b>').text(' ' + that._('Sort'))
+        const sortIcon = $('<i>')
+          .attr('id', 'sortinfoicon')
+          .attr('class', 'fa fa-info-circle')
+          .attr('title', that._('Press SHIFT key while clicking on\nsort control for multi-column sort'))
+        sortInfo.append(sortLabel, ' ', sortIcon, ' : ')
         sortOrder.forEach((sortcol, idx) => {
           const colText = datatable.column(sortcol[0]).name()
-          gsortInfo = gsortInfo + colText +
-                      (sortcol[1] === 'asc'
-                        ? ' <span class="fa fa-sort-amount-asc"></span> '
-                        : ' <span class="fa fa-sort-amount-desc"></span> ')
+          const sortDirIcon = $('<span>')
+            .attr('class', sortcol[1] === 'asc' ? 'fa fa-sort-amount-asc' : 'fa fa-sort-amount-desc')
+          sortInfo.append(document.createTextNode(colText), ' ', sortDirIcon, ' ')
         })
-        $('div.sortinfo').html(gsortInfo)
+        $('div.sortinfo').append(sortInfo)
+        gsortInfo = sortInfo.html()
+
+        // Προσαρμογή πλάτους χωρίς draw(), γιατί το draw() στέλνει
+        // δεύτερο ίδιο αίτημα αναζήτησης σε κάθε ταξινόμηση
+        if (gcurrentView === 'list') {
+          datatable.responsive.recalc()
+        }
+        datatable.columns.adjust()
       })
     }
   }

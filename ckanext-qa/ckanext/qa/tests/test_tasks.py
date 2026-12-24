@@ -20,6 +20,14 @@ from ckanext.archiver.model import Archival, Status
 
 log = logging.getLogger(__name__)
 
+
+@pytest.fixture(autouse=True)
+def isolate_mqa(monkeypatch):
+    # The tests set up their own QA records and do not test MQA URL checks.
+    monkeypatch.setattr(ckanext.qa.tasks, 'calculate_and_store_mqa_scores',
+                        lambda package_id: None)
+
+
 # Monkey patch get_cached_resource_filepath so that it doesn't barf when
 # it can't find the file
 
@@ -61,7 +69,6 @@ TODAY_STR = TODAY.isoformat()
 @pytest.mark.ckan_config('ckan.plugins', 'qa archiver report')
 class TestTask():
     @pytest.fixture(autouse=True)
-    @pytest.mark.usefixtures('clean_db')
     def init_data(cls, clean_db):
         archiver_model.init_tables(model.meta.engine)
         qa_model.init_tables(model.meta.engine)
@@ -97,7 +104,6 @@ class TestTask():
 @pytest.mark.ckan_config('ckan.plugins', 'qa archiver report')
 class TestResourceScore():
     @pytest.fixture(autouse=True)
-    @pytest.mark.usefixtures('clean_db')
     def init_data(cls, clean_db):
         archiver_model.init_tables(model.meta.engine)
         qa_model.init_tables(model.meta.engine)
@@ -284,7 +290,6 @@ class TestExtensionVariants():
 @pytest.mark.ckan_config('ckan.plugins', 'qa archiver report')
 class TestSaveQaResult():
     @pytest.fixture(autouse=True)
-    @pytest.mark.usefixtures('clean_db')
     def init_data(cls, clean_db):
         archiver_model.init_tables(model.meta.engine)
         qa_model.init_tables(model.meta.engine)
@@ -318,7 +323,6 @@ class TestSaveQaResult():
 @pytest.mark.ckan_config('ckan.plugins', 'qa archiver report')
 class TestUpdatePackage():
     @pytest.fixture(autouse=True)
-    @pytest.mark.usefixtures('clean_db')
     def init_data(cls, clean_db):
         archiver_model.init_tables(model.meta.engine)
         qa_model.init_tables(model.meta.engine)
@@ -344,7 +348,6 @@ class TestUpdatePackage():
 @pytest.mark.ckan_config('ckan.plugins', 'qa archiver report')
 class TestUpdateResource():
     @pytest.fixture(autouse=True)
-    @pytest.mark.usefixtures('clean_db')
     def init_data(cls, clean_db):
         archiver_model.init_tables(model.meta.engine)
         qa_model.init_tables(model.meta.engine)

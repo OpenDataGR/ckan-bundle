@@ -2,12 +2,14 @@ import json
 import os
 
 from rdflib import URIRef
+from rdflib.namespace import RDF, SH
 from pyshacl import validate
 import pytest
 
 from ckan.tests.helpers import call_action
 
 from ckanext.dcat.processors import RDFSerializer
+from ckanext.dcat.profiles import DCAT, DCT
 from ckanext.dcat.tests.utils import get_file_contents
 
 
@@ -44,6 +46,36 @@ def _results_count(results_graph):
             )
         ]
     )
+
+
+def _assert_recommended_properties(graph):
+    path = _get_shacl_file_path("dcat-ap_2.1.1_shacl_shapes_recommended.ttl")
+    conforms, report, text = validate(graph, shacl_graph=path)
+
+    # Both fixtures describe one distribution with one service and one license.
+    distribution, = graph.objects(None, DCAT.distribution)
+    service, = graph.objects(distribution, DCAT.accessService)
+    license_doc, = graph.objects(distribution, DCT.license)
+    assert (distribution, RDF.type, DCAT.Distribution) in graph
+    assert (service, RDF.type, DCAT.DataService) in graph
+    assert (license_doc, RDF.type, DCT.LicenseDocument) in graph
+
+    allowed = {
+        # OD-493 exports the service endpoints without these inline fields.
+        (service, DCAT.servesDataset),
+        (service, DCAT.endpointDescription),
+        # ckanext.dcat.license_document.emit_type defaults to False.
+        (license_doc, DCT.type),
+    }
+    results = list(report.objects(None, SH.result))
+    assert conforms or results, text
+    for result in results:
+        assert report.value(result, SH.resultSeverity) == SH.Warning, text
+        constraint = report.value(result, SH.sourceConstraintComponent)
+        assert constraint == SH.MinCountConstraintComponent, text
+        key = (report.value(result, SH.focusNode), report.value(result, SH.resultPath))
+        assert key in allowed, text
+        allowed.remove(key)
 
 
 @pytest.mark.usefixtures("with_plugins", "clean_db")
@@ -86,12 +118,7 @@ def test_validate_dcat_ap_2_graph_shapes_recommended():
 
     graph = graph_from_dataset("ckan_full_dataset_dcat_ap.json")
 
-    # dcat-ap_2.1.1_shacl_shapes_recommended.ttl: constraints concerning existance
-    # of recommended properties.
-    path = _get_shacl_file_path("dcat-ap_2.1.1_shacl_shapes_recommended.ttl")
-    r = validate(graph, shacl_graph=path)
-    conforms, results_graph, results_text = r
-    assert conforms, results_text
+    _assert_recommended_properties(graph)
 
 
 @pytest.mark.usefixtures("with_plugins", "clean_db")
@@ -116,12 +143,7 @@ def test_validate_dcat_ap_2_legacy_graph_shapes_recommended():
 
     graph = graph_from_dataset("ckan_full_dataset_dcat_ap_legacy.json")
 
-    # dcat-ap_2.1.1_shacl_shapes_recommended.ttl: constraints concerning existance
-    # of recommended properties.
-    path = _get_shacl_file_path("dcat-ap_2.1.1_shacl_shapes_recommended.ttl")
-    r = validate(graph, shacl_graph=path)
-    conforms, results_graph, results_text = r
-    assert conforms, results_text
+    _assert_recommended_properties(graph)
 
 
 @pytest.mark.usefixtures("with_plugins", "clean_db")

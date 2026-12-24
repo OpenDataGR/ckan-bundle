@@ -42,6 +42,7 @@ def _zip_local_path(zip_res):
 
 
 @pytest.mark.usefixtures('clean_db', 'with_plugins')
+@pytest.mark.ckan_config('ckan.plugins', 'downloadall')
 class TestPreserveZipOnPackageUpdate(object):
 
     def test_harvester_package_update_preserves_zip_and_updates_in_place(
@@ -559,6 +560,7 @@ def _run_retry_job_with_change_in_first_iteration(http, enqueue_calls, change):
 
 @pytest.mark.usefixtures('clean_db', 'with_plugins', 'clean_dedup_keys')
 @pytest.mark.ckan_config('ckanext.downloadall.dedup_strategy', 'redis')
+@pytest.mark.ckan_config('ckan.plugins', 'downloadall')
 class TestForcedRebuildAcrossIterations(object):
     '''Οι ρυθμίσεις ενός job --retry-failed ισχύουν μόνο για την 1η επανάληψη
     του· οι επόμενες τις παίρνουν από το :force του Redis.'''

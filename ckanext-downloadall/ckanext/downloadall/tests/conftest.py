@@ -25,6 +25,14 @@ class EnqueueCalls(list):
         return [call['args'][0] for call in self]
 
 
+@pytest.fixture(autouse=True)
+def downloadall_storage(ckan_config, monkeypatch, tmp_path):
+    '''Κάθε test αποθηκεύει τους πόρους και τα ZIP σε δικό του φάκελο.'''
+    storage_path = tmp_path / 'storage'
+    storage_path.mkdir()
+    monkeypatch.setitem(ckan_config, 'ckan.storage_path', str(storage_path))
+
+
 @pytest.fixture
 def enqueue_calls():
     '''Καταγράφει τα jobs αντί να τα στέλνει στη Redis.'''

@@ -1,23 +1,39 @@
-import os
-import inspect
-import mock
-import nose.tools
-import pylons.config as config
+from contextlib import nullcontext
+from pathlib import Path
+from unittest import mock
+
+import pytest
 
 import ckan.plugins as p
 
-import ckanext.basiccharts
+from ckanext.basiccharts.plugin import BarChart, BaseChart, LineChart, PieChart
 
 
 class TestBaseChart(object):
 
-    @classmethod
-    def setup_class(cls):
-        cls.plugin = ckanext.basiccharts.plugin.BaseChart()
+    plugin_name = None
+    plugin_class = BaseChart
 
-    @nose.tools.raises(p.PluginNotFoundException)
+    @pytest.fixture(scope='class', autouse=True)
+    def load_chart(self, request):
+        cls = request.cls
+        chart = cls.plugin_class
+        had_instance = '_instance' in vars(chart)
+        try:
+            manager = (p.use_plugin(cls.plugin_name) if cls.plugin_name
+                       else nullcontext(chart()))
+            with manager as plugin:
+                assert type(plugin) is chart
+                cls.plugin = plugin
+                yield
+        finally:
+            # CKAN's singleton can be inherited by the next chart subclass.
+            if not had_instance and '_instance' in vars(chart):
+                del chart._instance
+
     def test_plugin_cant_be_loaded(self):
-        p.load('basechart')
+        with pytest.raises(p.PluginNotFoundException):
+            p.load('basechart')
 
     def test_chart_type(self):
         assert self.plugin.CHART_TYPE == 'base', '"CHART_TYPE" should be "base"'
@@ -26,11 +42,12 @@ class TestBaseChart(object):
         assert self.plugin.GROUP_BY_IS_REQUIRED == False, '"GROUP_BY_IS_REQUIRED" should be false'
 
     def test_plugin_templates_path_is_added_to_config(self):
-        filename = inspect.getfile(inspect.currentframe())
-        path = os.path.dirname(filename)
-        templates_path = os.path.abspath(path + "/../theme/templates")
+        config = {}
+        with mock.patch('ckan.plugins.toolkit.add_resource'):
+            self.plugin.update_config(config)
 
-        assert templates_path in config['extra_template_paths'], templates_path
+        templates = Path(__file__).resolve().parents[1] / 'theme' / 'templates'
+        assert str(templates) in config['plugin_template_paths']
 
     def test_can_view_only_if_datastore_is_active(self):
         active_datastore_data_dict = {
@@ -172,14 +189,8 @@ class TestBaseChart(object):
 
 class TestLineChart(TestBaseChart):
 
-    @classmethod
-    def setup_class(cls):
-        p.load('linechart')
-        cls.plugin = p.get_plugin('linechart')
-
-    @classmethod
-    def teardown_class(cls):
-        p.unload('linechart')
+    plugin_name = 'linechart'
+    plugin_class = LineChart
 
     def test_schema_has_x_axis(self):
         schema = self.plugin.info()['schema']
@@ -196,14 +207,8 @@ class TestLineChart(TestBaseChart):
 
 class TestBarChart(TestLineChart):
 
-    @classmethod
-    def setup_class(cls):
-        p.load('barchart')
-        cls.plugin = p.get_plugin('barchart')
-
-    @classmethod
-    def teardown_class(cls):
-        p.unload('barchart')
+    plugin_name = 'barchart'
+    plugin_class = BarChart
 
     def test_schema_has_horizontal(self):
         schema = self.plugin.info()['schema']
@@ -234,14 +239,8 @@ class TestBarChart(TestLineChart):
 
 class TestPieChart(TestBaseChart):
 
-    @classmethod
-    def setup_class(cls):
-        p.load('piechart')
-        cls.plugin = p.get_plugin('piechart')
-
-    @classmethod
-    def teardown_class(cls):
-        p.unload('piechart')
+    plugin_name = 'piechart'
+    plugin_class = PieChart
 
     def test_chart_type(self):
         assert self.plugin.CHART_TYPE == 'pie', '"CHART_TYPE" should be "pie"'

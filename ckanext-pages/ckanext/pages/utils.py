@@ -7,6 +7,7 @@ import ckan.logic as logic
 import ckan.lib.helpers as helpers
 
 from ckanext.pages.db import Page
+from ckanext.pages.organization_content import clean_organization_source
 
 config = tk.config
 _ = tk._
@@ -378,6 +379,10 @@ def group_edit(id, group_type, page=None, data=None, errors=None, error_summary=
 
     if not data:
         data = page_dict
+
+    # This includes old rows and failed submissions that never reached save.
+    if group_type == 'organization' and config.get('ckanext.pages.editor') and data.get('content'):
+        data['content'] = clean_organization_source(data['content'], config.get('ckan.site_url', ''))
 
     errors = errors or {}
     error_summary = error_summary or {}

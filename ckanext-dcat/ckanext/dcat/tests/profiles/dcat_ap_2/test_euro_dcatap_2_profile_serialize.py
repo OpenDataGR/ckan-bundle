@@ -2,7 +2,6 @@
 
 import json
 from decimal import Decimal
-import six
 
 import pytest
 
@@ -25,6 +24,14 @@ from ckanext.dcat.tests.utils import BaseSerializeTest
 
 DCAT_AP_2_PROFILE = 'euro_dcat_ap_2'
 DCAT_AP_PROFILES = [DCAT_AP_2_PROFILE]
+
+
+legacy_inline_metadata = pytest.mark.skip(
+    reason=(
+        "OD-493: the Data.gov.gr resource schema references a data-service by URI. "
+        "Export of extended inline service metadata is outside this profile."
+    )
+)
 
 
 class TestEuroDCATAP2ProfileSerializeDataset(BaseSerializeTest):
@@ -400,8 +407,31 @@ class TestEuroDCATAP2ProfileSerializeDataset(BaseSerializeTest):
                                self._get_typed_list(json.loads(resource['applicable_legislation']), URIRef))
 
 
-    def test_distribution_fields(self):
+    def _serialize_distribution(self, resource):
+        # The serializer writes access_service_ref back to the resource.
+        # Keep the original values for the assertions.
+        expected = json.loads(resource['access_services'])
+        dataset = {
+            'id': resource['package_id'],
+            'name': 'test-dataset',
+            'title': 'Test DCAT dataset',
+            'resources': [resource],
+        }
+        serializer = RDFSerializer(profiles=DCAT_AP_PROFILES)
+        dataset_ref = serializer.graph_from_dataset(dataset)
+        graph = serializer.g
+        distribution, = graph.objects(dataset_ref, DCAT.distribution)
+        nodes = list(graph.objects(distribution, DCAT.accessService))
+        actual = json.loads(resource['access_services'])
+        assert len(nodes) == len(actual) == len(expected)
+        by_ref = {entry['access_service_ref']: original
+                  for entry, original in zip(actual, expected)}
+        assert set(by_ref) == {str(node) for node in nodes}
+        services = [(node, by_ref[str(node)]) for node in nodes]
+        return graph, distribution, resource, services
 
+    @pytest.fixture
+    def uri_distribution(self):
         resource = {
             'id': 'c041c635-054f-4431-b647-f9186926d021',
             'package_id': '4b6fe9ca-dc77-4cec-92a4-55c6624a5bd6',
@@ -433,64 +463,35 @@ class TestEuroDCATAP2ProfileSerializeDataset(BaseSerializeTest):
             ])
         }
 
-        dataset = {
-            'id': '4b6fe9ca-dc77-4cec-92a4-55c6624a5bd6',
-            'name': 'test-dataset',
-            'title': 'Test DCAT dataset',
-            'resources': [
-                resource
-            ]
-        }
+        return self._serialize_distribution(resource)
 
-        s = RDFSerializer(profiles=DCAT_AP_PROFILES)
-        g = s.g
-
-        dataset_ref = s.graph_from_dataset(dataset)
-
-        assert len([t for t in g.triples((dataset_ref, DCAT.distribution, None))]) == 1
-
-        distribution = self._triple(g, dataset_ref, DCAT.distribution, None)[2]
-
+    def test_distribution_fields(self, uri_distribution):
+        g, distribution, resource, services = uri_distribution
         assert self._triple(g, distribution, RDF.type, DCAT.Distribution)
         assert self._triple(g, distribution, DCATAP.availability, URIRef(resource['availability']))
         assert self._triple(g, distribution, DCAT.compressFormat, URIRef(resource['compress_format']))
         assert self._triple(g, distribution, DCAT.packageFormat, URIRef(resource['package_format']))
 
-        # Access services
-        object_list = self._triples(g, distribution, DCAT.accessService, None)
+        for node, service in services:
+            self._assert_simple_value(g, node, DCT.title, Literal(service['title']))
+            self._assert_simple_value(g, node, DCT.description, Literal(service['description']))
+            self._assert_values_list(g, node, DCAT.endpointURL,
+                                     self._get_typed_list(service['endpoint_url'], URIRef))
 
-        assert len(object_list) == 2
-        access_services = json.loads(resource['access_services'])
+    @legacy_inline_metadata
+    def test_legacy_inline_uri_fields(self, uri_distribution):
+        g, _, _, services = uri_distribution
+        for node, service in services:
+            self._assert_simple_value(g, node, DCATAP.availability, URIRef(service['availability']))
+            self._assert_simple_value(g, node, DCT.accessRights, URIRef(service['access_rights']))
+            self._assert_simple_value(g, node, DCT.license, URIRef(service['license']))
+            self._assert_simple_value(g, node, DCAT.endpointDescription,
+                                      Literal(service['endpoint_description']))
+            self._assert_values_list(g, node, DCAT.servesDataset,
+                                     self._get_typed_list(service['serves_dataset'], URIRef))
 
-        for object in object_list:
-            title_objects = self._triples(g, object[2], DCT.title, None)
-            assert len(title_objects) == 1
-            access_service = self._get_dict_from_list(access_services, 'title',
-                                                                six.text_type(title_objects[0][2]))
-            assert access_service
-
-            # Simple values
-            self._assert_simple_value(g, object[2], DCATAP.availability,
-                                  URIRef(access_service.get('availability')))
-            self._assert_simple_value(g, object[2], DCT.accessRights,
-                                  URIRef(access_service.get('access_rights')))
-            self._assert_simple_value(g, object[2], DCT.license,
-                                  URIRef(access_service.get('license')))
-            self._assert_simple_value(g, object[2], DCT.title,
-                                  Literal(access_service.get('title')))
-            self._assert_simple_value(g, object[2], DCT.description,
-                                  Literal(access_service.get('description')))
-            self._assert_simple_value(g, object[2], DCAT.endpointDescription,
-                                  Literal(access_service.get('endpoint_description')))
-
-            # Lists
-            self._assert_values_list(g, object[2], DCAT.endpointURL,
-                               self._get_typed_list(access_service.get('endpoint_url'), URIRef))
-            self._assert_values_list(g, object[2], DCAT.servesDataset,
-                               self._get_typed_list(access_service.get('serves_dataset'), URIRef))
-
-    def test_distribution_fields_literal(self):
-
+    @pytest.fixture
+    def literal_distribution(self):
         resource = {
             'id': 'c041c635-054f-4431-b647-f9186926d021',
             'package_id': '4b6fe9ca-dc77-4cec-92a4-55c6624a5bd6',
@@ -520,24 +521,10 @@ class TestEuroDCATAP2ProfileSerializeDataset(BaseSerializeTest):
             ])
         }
 
-        dataset = {
-            'id': '4b6fe9ca-dc77-4cec-92a4-55c6624a5bd6',
-            'name': 'test-dataset',
-            'title': 'Test DCAT dataset',
-            'resources': [
-                resource
-            ]
-        }
+        return self._serialize_distribution(resource)
 
-        s = RDFSerializer(profiles=DCAT_AP_PROFILES)
-        g = s.g
-
-        dataset_ref = s.graph_from_dataset(dataset)
-
-        assert len([t for t in g.triples((dataset_ref, DCAT.distribution, None))]) == 1
-
-        distribution = self._triple(g, dataset_ref, DCAT.distribution, None)[2]
-
+    def test_distribution_fields_literal(self, literal_distribution):
+        g, distribution, resource, services = literal_distribution
         assert self._triple(g, distribution, RDF.type, DCAT.Distribution)
         assert self._triple(g, distribution, DCATAP.availability, Literal(resource['availability']))
         assert self._triple(g, distribution, DCAT.compressFormat, Literal(resource['compress_format']))
@@ -545,35 +532,20 @@ class TestEuroDCATAP2ProfileSerializeDataset(BaseSerializeTest):
         assert self._triple(g, distribution, DCAT.temporalResolution, Literal(resource['temporal_resolution'], datatype=XSD.duration))
         assert self._triple(g, distribution, DCAT.spatialResolutionInMeters, Literal(resource['spatial_resolution_in_meters'], datatype=XSD.decimal))
 
-        # Access services
-        object_list = self._triples(g, distribution, DCAT.accessService, None)
+        for node, service in services:
+            self._assert_simple_value(g, node, DCT.title, Literal(service['title']))
+            self._assert_values_list(g, node, DCAT.endpointURL,
+                                     self._get_typed_list(service['endpoint_url'], Literal))
 
-        assert len(object_list) == 2
-        access_services = json.loads(resource['access_services'])
-
-        for object in object_list:
-            title_objects = self._triples(g, object[2], DCT.title, None)
-            assert len(title_objects) == 1
-            access_service = self._get_dict_from_list(access_services, 'title',
-                                                                six.text_type(title_objects[0][2]))
-            assert access_service
-            assert access_service.get('access_service_ref', None)
-
-            # Simple values
-            self._assert_simple_value(g, object[2], DCATAP.availability,
-                                  Literal(access_service.get('availability')))
-            self._assert_simple_value(g, object[2], DCT.accessRights,
-                                  Literal(access_service.get('access_rights')))
-            self._assert_simple_value(g, object[2], DCT.license,
-                                  Literal(access_service.get('license')))
-            self._assert_simple_value(g, object[2], DCT.title,
-                                  Literal(access_service.get('title')))
-
-            # Lists
-            self._assert_values_list(g, object[2], DCAT.endpointURL,
-                               self._get_typed_list(access_service.get('endpoint_url'), Literal))
-            self._assert_values_list(g, object[2], DCAT.servesDataset,
-                               self._get_typed_list(access_service.get('serves_dataset'), Literal))
+    @legacy_inline_metadata
+    def test_legacy_inline_literal_fields(self, literal_distribution):
+        g, _, _, services = literal_distribution
+        for node, service in services:
+            self._assert_simple_value(g, node, DCATAP.availability, Literal(service['availability']))
+            self._assert_simple_value(g, node, DCT.accessRights, Literal(service['access_rights']))
+            self._assert_simple_value(g, node, DCT.license, Literal(service['license']))
+            self._assert_values_list(g, node, DCAT.servesDataset,
+                                     self._get_typed_list(service['serves_dataset'], Literal))
 
     def test_access_service_fields_invalid_json(self):
 
@@ -639,8 +611,8 @@ class TestEuroDCATAP2ProfileSerializeDataset(BaseSerializeTest):
         assert len(object_list) == 0
         assert 'access_services' not in dataset['resources'][0]
 
-    def test_access_services_list_values_only(self):
-
+    @pytest.fixture
+    def list_only_distribution(self):
         resource = {
             'id': 'c041c635-054f-4431-b647-f9186926d021',
             'package_id': '4b6fe9ca-dc77-4cec-92a4-55c6624a5bd6',
@@ -653,36 +625,20 @@ class TestEuroDCATAP2ProfileSerializeDataset(BaseSerializeTest):
             ])
         }
 
-        dataset = {
-            'id': '4b6fe9ca-dc77-4cec-92a4-55c6624a5bd6',
-            'name': 'test-dataset',
-            'title': 'Test DCAT dataset',
-            'resources': [
-                resource
-            ]
-        }
+        return self._serialize_distribution(resource)
 
-        s = RDFSerializer(profiles=DCAT_AP_PROFILES)
-        g = s.g
+    def test_access_services_list_values_only(self, list_only_distribution):
+        g, _, _, services = list_only_distribution
+        (node, service), = services
+        self._assert_values_list(g, node, DCAT.endpointURL,
+                                 self._get_typed_list(service['endpoint_url'], URIRef))
 
-        dataset_ref = s.graph_from_dataset(dataset)
-
-        assert len([t for t in g.triples((dataset_ref, DCAT.distribution, None))]) == 1
-
-        distribution = self._triple(g, dataset_ref, DCAT.distribution, None)[2]
-
-        assert len([t for t in g.triples((distribution, DCAT.accessService, None))]) == 1
-
-        # Access services
-        access_service_object = self._triple(g, distribution, DCAT.accessService, None)[2]
-
-        access_services = json.loads(resource['access_services'])
-
-        # Lists
-        self._assert_values_list(g, access_service_object, DCAT.endpointURL,
-                            self._get_typed_list(access_services[0].get('endpoint_url'), URIRef))
-        self._assert_values_list(g, access_service_object, DCAT.servesDataset,
-                            self._get_typed_list(access_services[0].get('serves_dataset'), URIRef))
+    @legacy_inline_metadata
+    def test_legacy_inline_serves_dataset(self, list_only_distribution):
+        g, _, _, services = list_only_distribution
+        (node, service), = services
+        self._assert_values_list(g, node, DCAT.servesDataset,
+                                 self._get_typed_list(service['serves_dataset'], URIRef))
 
     @pytest.mark.ckan_config('ckan.site_url', 'https://data.gov.gr')
     @pytest.mark.ckan_config(

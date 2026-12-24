@@ -187,7 +187,7 @@ class TestHarvestSourceActionUpdate(HarvestSourceFixtureMixin,
 
         for key in set(('url', 'name', 'title', 'notes', 'source_type',
                         'frequency', 'config')):
-            assert source_dict[key], result[key] == "Key: %s" % key
+            assert result[key] == source_dict[key], "Key: %s" % key
 
         # Check that source was actually updated
         source = harvest_model.HarvestSource.get(result['id'])
@@ -201,7 +201,10 @@ class TestHarvestSourceActionPatch(HarvestSourceFixtureMixin,
     action = 'harvest_source_patch'
 
     def test_invalid_missing_values(self):
-        pass
+        # A partial update may omit source fields, but requires a source id.
+        with pytest.raises(ValidationError) as exc:
+            helpers.call_action(self.action, title="New title")
+        assert "id" in exc.value.error_dict
 
     def test_patch(self):
         source_dict = self._get_source_dict()
@@ -219,7 +222,7 @@ class TestHarvestSourceActionPatch(HarvestSourceFixtureMixin,
         source_dict.update(patch_dict)
         for key in set(('url', 'name', 'title', 'notes', 'source_type',
                         'frequency', 'config')):
-            assert source_dict[key], result[key] == "Key: %s" % key
+            assert result[key] == source_dict[key], "Key: %s" % key
 
         # Check that source was actually updated
         source = harvest_model.HarvestSource.get(result['id'])

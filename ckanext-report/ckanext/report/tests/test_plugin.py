@@ -2,6 +2,8 @@ import logging
 
 import pytest
 import six
+from bs4 import BeautifulSoup
+from ckan import model
 from ckan import plugins as p
 from ckan.plugins import toolkit as tk
 from ckan.tests import factories
@@ -28,6 +30,11 @@ def _assert_status(res, code_int):
 @pytest.fixture
 def report_setup():
     report_model.init_tables()
+    # The report cache can outlive CKAN's clean_db fixture.
+    model.Session.query(report_model.DataCache).filter(
+        report_model.DataCache.key.like('tagless-datasets?%')
+    ).delete(synchronize_session=False)
+    model.Session.commit()
 
 
 @pytest.mark.ckan_config(u'ckan.plugins', u'report tagless_report')
@@ -41,20 +48,47 @@ class TestReportPlugin(object):
         _assert_in_body(u"Reports", res)
 
     def test_tagless_report_listed(self, app):
-        u"""Test tagless report is listed on report page"""
-        res = app.get(u'/report')
-
-        _assert_in_body(u'Tagless datasets', res)
-        _assert_in_body(u'href="/report/tagless-datasets"', res)
+        html = BeautifulSoup(app.get('/report').body, 'html.parser')
+        link = html.select_one('a[href="/report/tagless-datasets"]')
+        assert link is not None
+        assert link.get_text(strip=True) == 'Κάλυψη ετικετών συνόλων δεδομένων'
 
     def test_tagless_report(self, app):
-        u"""Test tagless report generation"""
-        dataset = factories.Dataset()
+        org = factories.Organization(title='Transport Agency')
+        untagged = factories.Dataset(owner_org=org['id'], tags=[])
+        tagged = factories.Dataset(owner_org=org['id'], tags=[{'name': 'roads'}])
+        other = factories.Organization(title='Other Agency')
+        factories.Dataset(owner_org=other['id'], tags=[])
 
-        res = app.get(u'/report/tagless-datasets')
+        res = app.get('/report/tagless-datasets')
+        _assert_in_body(
+            'Σύνοψη ανά οργανισμό και ανά σύνολο δεδομένων για την ύπαρξη ετικετών.',
+            res,
+        )
+        summary = BeautifulSoup(res.body, 'html.parser')
+        rows = summary.select('#report-table tbody tr')
+        assert len(rows) == 2
+        by_org = {row.a.get_text(strip=True): row for row in rows}
+        # Total datasets, datasets without tags, datasets with tags.
+        counts = {
+            title: [td.get_text(strip=True) for td in row.find_all('td')[1:4]]
+            for title, row in by_org.items()
+        }
+        assert counts == {
+            org['title']: ['2', '1', '1'],
+            other['title']: ['1', '1', '0'],
+        }
 
-        _assert_in_body(u"Datasets which have no tags.", res)
-        _assert_in_body('href="/dataset/' + dataset['name'] + '"', res)
+        detail = app.get(by_org[org['title']].a['href'], follow_redirects=True)
+        rows = BeautifulSoup(detail.body, 'html.parser').select('#report-table tbody tr')
+        assert len(rows) == 2
+        assert {
+            row.a['href']: row.find_all('td')[1].get_text(strip=True)
+            for row in rows
+        } == {
+            '/dataset/' + untagged['name']: 'Όχι',
+            '/dataset/' + tagged['name']: 'Ναι',
+        }
 
     def test_tagless_report_csv(self, app):
         u"""Test tagless report generation"""

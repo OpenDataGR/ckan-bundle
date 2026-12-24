@@ -12,7 +12,7 @@ from ckantoolkit.tests import helpers, factories
 
 from ckanext.dcat.processors import RDFParser, RDFSerializer
 from ckanext.dcat.profiles import (DCAT, DCT, ADMS, LOCN, SKOS, GSP, RDFS,
-                                   GEOJSON_IMT, VCARD)
+                                   GEOJSON_IMT, VCARD, EuropeanDCATAPProfile)
 from ckanext.dcat.utils import DCAT_EXPOSE_SUBCATALOGS, DCAT_CLEAN_TAGS
 from ckanext.dcat.tests.utils import BaseParseTest
 
@@ -55,6 +55,37 @@ class TestEuroDCATAPProfileParsing(BaseParseTest):
 
         dataset = [d for d in p.datasets()][0]
         return dataset.get('resources')
+
+    @pytest.mark.parametrize("validator", [
+        None, "scheming_multiple_text", "scheming_multiple_choice",
+    ])
+    @pytest.mark.parametrize("count", [1, 2])
+    def test_dataset_types_round_trip(self, validator, count):
+        subject = URIRef("https://example.org/dataset")
+        types = {URIRef(f"https://example.org/type/{i}") for i in range(count)}
+        graph = Graph()
+        graph.add((subject, RDF.type, DCAT.Dataset))
+        for dataset_type in types:
+            graph.add((subject, DCT.type, dataset_type))
+
+        profile = EuropeanDCATAPProfile(graph)
+        if validator:
+            profile._dataset_schema = {
+                "dataset_fields": [{"field_name": "dcat_type", "validators": validator}],
+                "resource_fields": [],
+            }
+
+        dataset = profile.parse_dataset({}, subject)
+        if validator:
+            values = dataset["dcat_type"]
+        else:
+            values = json.loads(self._extras(dataset)["dcat_type"])
+        assert isinstance(values, list)
+        assert sorted(values) == sorted(str(t) for t in types)
+
+        profile.g = Graph()
+        profile.graph_from_dataset(dataset, subject)
+        assert set(profile.g.objects(subject, DCT.type)) == types
 
     def test_dataset_all_fields(self):
 
@@ -123,9 +154,9 @@ class TestEuroDCATAPProfileParsing(BaseParseTest):
         assert _get_extra_value('contact_email') == 'contact@some.org'
         assert _get_extra_value('access_rights') == 'public'
         assert _get_extra_value('provenance') == 'Some statement about provenance'
-        assert _get_extra_value('dcat_type') == 'test-type'
 
         #  Lists
+        assert _get_extra_value_as_list('dcat_type') == ['test-type']
         assert sorted(_get_extra_value_as_list('language')) == [u'ca', u'en', u'es']
         assert (sorted(_get_extra_value_as_list('theme')) ==
                 [u'Earth Sciences',

@@ -29,7 +29,7 @@ _get_or_bust = logic.get_or_bust
 _validate = ckan.lib.navl.dictization_functions.validate
 ValidationError = logic.ValidationError
 
-WHITELISTED_RESOURCES = ['_table_metadata']
+WHITELISTED_RESOURCES = []
 
 
 def datastore_create(context: Context, data_dict: dict[str, Any]):
@@ -176,7 +176,7 @@ def datastore_create(context: Context, data_dict: dict[str, Any]):
     resobj = model.Resource.get(data_dict['resource_id'])
     if resobj and resobj.extras.get('datastore_active') is not True:
         log.debug(
-            'Setting datastore_active=True on resource {0}'.format(resobj.id)
+            'Setting datastore_active=True on resource %s', resobj.id,
         )
         set_datastore_active_flag(context, data_dict, True)
 
@@ -490,8 +490,7 @@ def datastore_delete(context: Context, data_dict: dict[str, Any]):
             resource is not None and
             resource.extras.get('datastore_active') is True):
         log.debug(
-            'Setting datastore_active=False on resource {0}'.format(
-                resource.id)
+            'Setting datastore_active=False on resource %s', resource.id,
         )
         set_datastore_active_flag(context, data_dict, False)
 

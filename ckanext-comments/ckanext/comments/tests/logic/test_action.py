@@ -10,7 +10,9 @@ from ckan.tests.helpers import call_action
 from ckanext.comments import config
 
 
-@pytest.mark.usefixtures("clean_db")
+pytestmark = pytest.mark.usefixtures("clean_db")
+
+
 class TestThreadCreate:
     def test_cannot_create_thread_for_missing_object(self):
         with pytest.raises(tk.ObjectNotFound):
@@ -20,7 +22,6 @@ class TestThreadCreate:
                 subject_id="123-random",
             )
 
-    @pytest.mark.usefixtures("clean_db")
     def test_thread_create(self):
         dataset = factories.Dataset()
         call_action(
@@ -48,7 +49,6 @@ class TestThreadShow:
         )
         assert thread["id"] is None
 
-    @pytest.mark.usefixtures("clean_db")
     def test_thread_show(self, Thread, Comment):
         t = Thread()
         Comment(thread=t)
@@ -102,7 +102,6 @@ class TestThreadDelete:
         with pytest.raises(tk.ObjectNotFound):
             call_action("comments_thread_delete", id="123-random")
 
-    @pytest.mark.usefixtures("clean_db")
     def test_thread_delete(self, Thread):
         thread = Thread()
         call_action("comments_thread_delete", id=thread["id"])
@@ -124,7 +123,6 @@ class TestCommentCreate:
                 content="content",
             )
 
-    @pytest.mark.usefixtures("clean_db")
     def test_missing_author(self, Thread):
         thread = Thread()
         with pytest.raises(tk.ObjectNotFound):
@@ -135,7 +133,6 @@ class TestCommentCreate:
                 content="content",
             )
 
-    @pytest.mark.usefixtures("clean_db")
     def test_controlled_author(self, Thread):
         user = factories.User()
         another_user = factories.User()
@@ -162,7 +159,6 @@ class TestCommentCreate:
         )
         assert comment["author_id"] == another_user["id"]
 
-    @pytest.mark.usefixtures("clean_db")
     def test_comment_create(self, Thread):
         user = factories.User()
         thread = Thread()
@@ -180,7 +176,6 @@ class TestCommentCreate:
         assert comment["author_id"] == user["id"]
         assert comment["thread_id"] == thread["id"]
 
-    @pytest.mark.usefixtures("clean_db")
     def test_existing_reply(self, Thread, Comment):
         user = factories.User()
         thread = Thread()
@@ -217,7 +212,6 @@ class TestCommentCreate:
         assert top["replies"][0]["id"] == reply["id"]
 
     @pytest.mark.ckan_config(config.CONFIG_REQUIRE_APPROVAL, False)
-    @pytest.mark.usefixtures("clean_db")
     def test_optional_approval(self, Comment):
         comment = Comment()
         assert comment["approved"]
@@ -228,7 +222,6 @@ class TestCommentShow:
         with pytest.raises(tk.ObjectNotFound):
             call_action("comments_comment_show", id="not-exist")
 
-    @pytest.mark.usefixtures("clean_db")
     def test_comment_show(self, Comment):
         c = Comment()
         comment = call_action("comments_comment_show", id=c["id"])
@@ -240,7 +233,6 @@ class TestCommentApprove:
         with pytest.raises(tk.ObjectNotFound):
             call_action("comments_comment_show", id="not-exists")
 
-    @pytest.mark.usefixtures("clean_db")
     def test_comment_approve(self, Comment):
         c = Comment()
         comment = call_action("comments_comment_approve", id=c["id"])
@@ -252,7 +244,6 @@ class TestCommentDelete:
         with pytest.raises(tk.ObjectNotFound):
             call_action("comments_comment_show", id="not-exist")
 
-    @pytest.mark.usefixtures("clean_db")
     def test_comment_delete(self, Comment):
         c = Comment()
         call_action("comments_comment_delete", id=c["id"])
@@ -265,7 +256,6 @@ class TestCommentUpdate:
         with pytest.raises(tk.ObjectNotFound):
             call_action("comments_comment_update", id="not-exist", content="content")
 
-    @pytest.mark.usefixtures("clean_db")
     def test_comment_update(self, Comment):
         content = "random content"
         c = Comment()

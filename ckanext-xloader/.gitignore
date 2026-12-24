@@ -49,3 +49,7 @@ ckan
 .noseids
 subdir/
 dump.rdb
+
+# IDE files
+.idea/
+*.iml

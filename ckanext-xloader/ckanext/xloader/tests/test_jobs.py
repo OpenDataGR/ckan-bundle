@@ -3,8 +3,9 @@ import io
 import os
 
 from datetime import datetime
+from urllib.parse import urlsplit
 
-from requests import Response
+import requests
 
 from ckan.cli.cli import ckan
 from ckan.plugins import toolkit
@@ -13,7 +14,7 @@ from ckan.tests import helpers, factories
 from unittest import mock
 
 from ckanext.xloader import jobs
-from ckanext.xloader.utils import get_xloader_user_apitoken
+from ckanext.xloader.plugin import xloaderPlugin
 
 
 _TEST_FILE_CONTENT = "x, y\n1,2\n2,4\n3,6\n4,8\n5,10"
@@ -22,7 +23,7 @@ _TEST_LARGE_FILE_CONTENT = "\n1,2\n2,4\n3,6\n4,8\n5,10"
 
 def get_response(download_url, headers):
     """Mock jobs.get_response() method."""
-    resp = Response()
+    resp = requests.Response()
     resp.raw = io.BytesIO(_TEST_FILE_CONTENT.encode())
     resp.headers = headers
     return resp
@@ -30,7 +31,7 @@ def get_response(download_url, headers):
 
 def get_large_response(download_url, headers):
     """Mock jobs.get_response() method to fake a large file."""
-    resp = Response()
+    resp = requests.Response()
     resp.raw = io.BytesIO(_TEST_FILE_CONTENT.encode())
     resp.headers = {'content-length': 2000000000}
     return resp
@@ -38,7 +39,7 @@ def get_large_response(download_url, headers):
 
 def get_large_data_response(download_url, headers):
     """Mock jobs.get_response() method."""
-    resp = Response()
+    resp = requests.Response()
     f_content = _TEST_FILE_CONTENT + (_TEST_LARGE_FILE_CONTENT * 500000)
     resp.raw = io.BytesIO(f_content.encode())
     resp.headers = headers
@@ -58,11 +59,25 @@ def apikey():
 @pytest.fixture
 def data(create_with_upload, apikey):
     dataset = factories.Dataset()
-    resource = create_with_upload(
-        _TEST_FILE_CONTENT,
-        "multiplication_2.csv",
-        url="http://data",
-        package_id=dataset["id"]
+    # Each test enqueues its own job, even when CI configures an API token.
+    with mock.patch.object(xloaderPlugin, "_submit_to_xloader"):
+        resource = create_with_upload(
+            _TEST_FILE_CONTENT,
+            "multiplication_2.csv",
+            url="http://data",
+            package_id=dataset["id"],
+        )
+
+    # Direct enqueue skips the task normally created by xloader_submit.
+    helpers.call_action(
+        "task_status_update",
+        entity_id=resource["id"],
+        entity_type="resource",
+        task_type="xloader",
+        key="xloader",
+        state="pending",
+        value="{}",
+        error="{}",
     )
     callback_url = toolkit.url_for(
         "api.action", ver=3, logic_function="xloader_hook", qualified=True
@@ -82,7 +97,33 @@ def data(create_with_upload, apikey):
     }
 
 
-@pytest.mark.usefixtures("clean_db", "with_plugins")
+@pytest.fixture
+def offline_callback(monkeypatch):
+    """Exercise the worker's task status fallback without a CKAN web server."""
+    post = requests.post
+
+    def post_without_callback(url, *args, **kwargs):
+        if urlsplit(url).path.rstrip("/").endswith("/action/xloader_hook"):
+            raise requests.ConnectionError("XLoader callback unavailable")
+        return post(url, *args, **kwargs)
+
+    monkeypatch.setattr(requests, "post", post_without_callback)
+
+
+def _task_state(data):
+    task = helpers.call_action(
+        "task_status_show",
+        entity_id=data["metadata"]["resource_id"],
+        task_type="xloader",
+        key="xloader",
+    )
+    return task["state"]
+
+
+@pytest.mark.usefixtures(
+    "clean_db", "with_plugins", "with_extended_cli", "offline_callback"
+)
+@pytest.mark.ckan_config("ckanext.xloader.jobs_db.uri", "sqlite:///:memory:")
 @pytest.mark.ckan_config("ckanext.xloader.job_timeout", 2)
 @pytest.mark.ckan_config("ckan.jobs.timeout", 2)
 class TestXLoaderJobs(helpers.FunctionalRQTestBase):
@@ -97,6 +138,7 @@ class TestXLoaderJobs(helpers.FunctionalRQTestBase):
             assert "Creating search index..." in stdout
             assert "Express Load completed" in stdout
 
+        assert _task_state(data) == "complete"
         resource = helpers.call_action("resource_show", id=data["metadata"]["resource_id"])
         assert resource["datastore_contains_all_records_of_source_file"]
 
@@ -180,6 +222,7 @@ class TestXLoaderJobs(helpers.FunctionalRQTestBase):
         with mock.patch("ckanext.xloader.jobs.get_response", get_large_response):
             stdout = cli.invoke(ckan, ["jobs", "worker", "--burst"]).output
             assert "Data too large to load into Datastore:" in stdout
+        assert _task_state(data) == "error"
 
     def test_data_max_excerpt_lines_config(self, cli, data):
         self.enqueue(jobs.xloader_data_into_datastore, [data])
@@ -200,6 +243,7 @@ class TestXLoaderJobs(helpers.FunctionalRQTestBase):
             for f in _get_temp_files():
                 # make sure that the tmp file has been closed/deleted in job timeout exception handling
                 assert file_suffix not in f
+        assert _task_state(data) == "error"
 
 
 @pytest.mark.usefixtures("clean_db")

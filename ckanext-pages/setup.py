@@ -51,6 +51,7 @@ setup(
     install_requires=[
         'html5lib>=1.1,<2',
         'lxml',
+        'nh3>=0.3.6,<0.4',
         'tinycss2>=1.1,<2',
     ],
     entry_points="""

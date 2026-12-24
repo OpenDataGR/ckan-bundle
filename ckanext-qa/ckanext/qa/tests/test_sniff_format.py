@@ -119,15 +119,17 @@ class TestSniffFormat:
     def test_csv1(self):
         self.check_format('csv', 'spendover25kdownloadSep.csv')
 
+    @pytest.mark.skip(
+        reason="QSV 3.3.0 cannot detect the delimiter in 311011.csv (CR-only lines)"
+    )
     def test_csv2(self):
-        # QSV is not a recognised format
-        # self.check_format('csv', '311011.csv')
-        pass
+        self.check_format('csv', '311011.csv')
 
+    @pytest.mark.skip(
+        reason="QSV 3.3.0 cannot detect the delimiter in the original FCO CSV (CR-only lines)"
+    )
     def test_csv3(self):
-        # QSV is not a recognised format
-        # self.check_format('csv', 'FCOServices_TransparencySpend_May2011.csv')
-        pass
+        self.check_format('csv', 'FCOServices_TransparencySpend_May2011.csv')
 
     def test_csv4(self):
         self.check_format('csv', 'iwfg09_Phos_river_200911.csv')
@@ -192,10 +194,19 @@ class TestSniffFormat:
     # def test_torrent(self):
     #    self.check_format('torrent')
 
+    @pytest.mark.skip(
+        reason="QSV 3.3.0 reports the UTF-16 HFEA sample as application/octet-stream"
+    )
     def test_psv(self):
-        # TODO: QSV is not a recognised format
-        # self.check_format('psv')
-        pass
+        self.check_format('psv', '1995-HFEA-AR-V1-0.psv')
+
+    def test_psv_utf8(self, tmp_path):
+        path = tmp_path / 'sample.psv'
+        path.write_text(
+            'id|city|count\n1|Athens|10\n2|Patras|20\n3|Chania|30\n',
+            encoding='utf-8',
+        )
+        self.assert_file_has_format_sniffed_correctly('psv', str(path))
 
     def test_wms_1_3(self):
         self.check_format('wms', 'afbi_get_capabilities.wms')

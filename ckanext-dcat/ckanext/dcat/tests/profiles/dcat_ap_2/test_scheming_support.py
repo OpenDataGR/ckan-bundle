@@ -715,7 +715,7 @@ class TestSchemingParseSupport(BaseParseTest):
         assert dataset["frequency"] == "http://purl.org/cld/freq/daily"
         assert dataset["access_rights"] == "public"
         assert dataset["provenance"] == "Some statement about provenance"
-        assert dataset["dcat_type"] == "test-type"
+        assert json.loads(dataset["dcat_type"]) == ["test-type"]
 
         assert dataset["issued"] == "2012-05-10"
         assert dataset["modified"] == "2012-05-10T21:04:00"
@@ -1076,41 +1076,75 @@ class TestSchemingIndexFields:
 
         assert result["count"] == 0
 
-    def test_spatial_field(self):
-
+    def _assert_spatial_index(self, coverage, expected, bounds=None):
         dataset_dict = {
-            # Core fields
             "name": "test-dataset",
             "title": "Test DCAT dataset",
             "notes": "Some notes",
-            "spatial_coverage": [
-                {
-                    "uri": "https://sws.geonames.org/6361390/",
-                    "centroid": {"type": "Point", "coordinates": [1.26639, 41.12386]},
-                },
-                {
-                    "geom": {
-                        "type": "Polygon",
-                        "coordinates": [
-                            [
-                                [11.9936, 54.0486],
-                                [11.9936, 54.2466],
-                                [12.3045, 54.2466],
-                                [12.3045, 54.0486],
-                                [11.9936, 54.0486],
-                            ]
-                        ],
-                    },
-                    "text": "Tarragona",
-                },
-            ],
+            "spatial_coverage": coverage,
         }
 
-        with mock.patch("ckan.lib.search.index.make_connection") as m:
+        with mock.patch("ckan.lib.search.index.make_connection") as connect:
             call_action("package_create", **dataset_dict)
 
-            # Dict sent to Solr
-            search_dict = m.mock_calls[1].kwargs["docs"][0]
-            assert search_dict["spatial"] == json.dumps(
-                dataset_dict["spatial_coverage"][0]["centroid"]
-            )
+        (doc,) = connect.return_value.add.call_args.kwargs["docs"]
+        assert json.loads(doc["spatial"]) == expected
+        assert json.loads(doc["extras_spatial"]) == expected
+        fields = ("minx", "maxx", "miny", "maxy")
+        if bounds is None:
+            assert all(key not in doc for key in fields)
+        else:
+            assert tuple(doc[key] for key in fields) == bounds
+
+    def test_spatial_field(self):
+        # OD-777: a later polygon takes precedence over the first point.
+        polygon = {
+            "type": "Polygon",
+            "coordinates": [
+                [
+                    [11.9936, 54.0486],
+                    [11.9936, 54.2466],
+                    [12.3045, 54.2466],
+                    [12.3045, 54.0486],
+                    [11.9936, 54.0486],
+                ]
+            ],
+        }
+        coverage = [
+            {
+                "uri": "https://sws.geonames.org/6361390/",
+                "centroid": {"type": "Point", "coordinates": [1.26639, 41.12386]},
+            },
+            {"geom": polygon, "text": "Tarragona"},
+        ]
+        self._assert_spatial_index(
+            coverage, polygon, (11.9936, 12.3045, 54.0486, 54.2466)
+        )
+
+    def test_spatial_bbox_over_geom_point(self):
+        point = {"type": "Point", "coordinates": [23, 38]}
+        bbox = {
+            "type": "Polygon",
+            "coordinates": [[[22, 37], [24, 37], [24, 39], [22, 39], [22, 37]]],
+        }
+        coverage = [{"geom": point, "bbox": json.dumps(bbox)}]
+        self._assert_spatial_index(coverage, bbox, (22, 24, 37, 39))
+
+    def test_spatial_geom_multipolygon_over_earlier_bbox(self):
+        bbox = {
+            "type": "Polygon",
+            "coordinates": [[[20, 35], [26, 35], [26, 41], [20, 41], [20, 35]]],
+        }
+        geom = {
+            "type": "MultiPolygon",
+            "coordinates": [
+                [[[21, 36], [22, 36], [21, 37], [21, 36]]],
+                [[[24, 39], [25, 39], [24, 40], [24, 39]]],
+            ],
+        }
+        coverage = [{"bbox": bbox}, {"geom": geom}]
+        self._assert_spatial_index(coverage, geom, (21, 25, 36, 40))
+
+    def test_spatial_centroid_without_polygon(self):
+        point = {"type": "Point", "coordinates": [1.26639, 41.12386]}
+        self._assert_spatial_index([{"centroid": point}], point)

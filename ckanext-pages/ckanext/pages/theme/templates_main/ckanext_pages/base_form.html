@@ -90,7 +90,8 @@
     {% if editor == 'medium' %}
       {% asset 'pages/medium-js' %}
       {% asset 'pages/medium-css' %}
-      {{ wysiwyg.editor('content', id='field-content', label=_('Content'), placeholder=_('Enter content here'), value=data.content|safe, error=errors.content) }}
+      {{ wysiwyg.editor('content', id='field-content', label=_('Content'), placeholder=_('Enter content here'),
+                        value=data.content|safe, error=errors.content, organization=(type == 'org')) }}
     {% elif editor == 'ckeditor' %}
       {% asset 'pages/main-js' %}
       {% asset 'pages/main-css' %}

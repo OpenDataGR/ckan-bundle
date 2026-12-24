@@ -45,7 +45,9 @@
             </a>
           </p>
         </div>
-        {% if not to_preview %}
+        {# Από το CKAN 2.11.7 δεν υπάρχει προεπισκόπηση μέσω ?resource_view=...· στην επεξεργασία δείχνουμε την αποθηκευμένη προβολή #}
+        {% set can_display = not to_preview or resource_view['id'] %}
+        {% if can_display %}
           {% set current_filters = request.args.get('filters') %}
           {% if current_filters %}
             {% set src = h.url_for(package['type'] ~ '_resource.view', id=package['name'],
@@ -58,12 +60,13 @@
               view_id=resource_view['id'], qualified=true)  %}
           {% endif %}
         {% else %}
-          {# When previewing we need to stick the whole resource_view as a param as there is no other way to pass to information on to the iframe #}
-          {% set src = h.url_for(package['type'] ~ '_resource.view', id=package['name'], resource_id=resource['id'], qualified=true) + '?' + h.urlencode({'resource_view': h.dump_json(resource_view)}) %}
+          <p>{{ 'Η προεπισκόπηση θα είναι διαθέσιμη μετά την αποθήκευση της προβολής.' if h.lang() == 'el' else 'The preview will be available after the view is saved.' }}</p>
         {% endif %}
+        {% if can_display %}
         <iframe title="Data viewer" src="{{ src }}" frameborder="0" width="100%" data-module="data-viewer">
           <p>{{ _('Your browser does not support iframes.') }}</p>
         </iframe>
+        {% endif %}
       {% endif %}
     </div>
     <div id="embed-{{ resource_view['id'] }}" class="modal fade resource-view-embed">

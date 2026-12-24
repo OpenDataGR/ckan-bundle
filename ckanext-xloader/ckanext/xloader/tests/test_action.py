@@ -11,9 +11,19 @@ from ckan.tests import helpers, factories
 from ckanext.xloader.utils import get_xloader_user_apitoken
 
 
+@pytest.fixture
+def xloader_api_token(clean_db, with_plugins, ckan_config, monkeypatch):
+    """Create the XLoader user after clean_db removes any existing tokens."""
+    sysadmin = factories.SysadminWithToken()
+    monkeypatch.setitem(
+        ckan_config, "ckanext.xloader.api_token", sysadmin["token"]
+    )
+
+
 @pytest.mark.usefixtures("clean_db", "with_plugins")
 @pytest.mark.ckan_config("ckan.plugins", "datastore xloader")
 class TestAction(object):
+    @pytest.mark.usefixtures("xloader_api_token")
     def test_submit(self):
         # checks that xloader_submit enqueues the resource (to be xloadered)
         user = factories.User()
@@ -51,6 +61,7 @@ class TestAction(object):
             queue='foo',
         ) is True
 
+    @pytest.mark.usefixtures("xloader_api_token")
     def test_duplicated_submits(self):
         def submit(res, user):
             return helpers.call_action(
@@ -106,6 +117,7 @@ class TestAction(object):
         )
         assert task_status["state"] == "complete"
 
+    @pytest.mark.usefixtures("xloader_api_token")
     def test_status(self):
 
         # Trigger an xloader job

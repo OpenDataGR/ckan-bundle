@@ -60,11 +60,22 @@ and `dir` attributes from the pasted document's `html` and `body` elements.
 Wide tables can scroll horizontally within the article.
 
 Browsers without CSS `@scope` support ignore the scoped rules. External
-stylesheets, imports and global CSS definitions are omitted. The editor
-keeps the original source. Scripts and styles keep their order, including
-those in the document head. CSS inside `<noscript>` stays scoped to the
-article when JavaScript is disabled. Only allow trusted authors to use HTML,
-as CSS scoping does not restrict scripts.
+stylesheets, imports and global CSS definitions are omitted.
+
+Organization pages use `nh3` to sanitize the final HTML for every author.
+The same policy applies to HTML loaded into a rich text editor, submitted
+through the form or API, or restored from a revision. The editor receives
+unscoped styles so repeated saves do not nest CSS scopes. Opening an existing
+page leaves its database record intact. Saving it stores the cleaned HTML.
+Markdown stays editable as source text and is sanitized after conversion.
+
+Articles can use headings, internal links, tables, images, audio, video,
+classes, IDs and inline styles. Scripts, event handlers, executable URLs,
+inline SVG and MathML, and embedded objects are removed. Iframes are limited
+to saved resource views on the configured CKAN site. Use the view URL without
+query parameters or fragments. External widgets and custom scripts will
+stop working. Check existing articles that rely on them before deployment.
+This policy does not change standalone pages, blog posts or group pages.
 
 
 This module also gives you a quick way to remove default elements from the CKAN menu and you may need todo this

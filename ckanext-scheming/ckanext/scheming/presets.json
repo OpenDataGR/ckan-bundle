@@ -163,7 +163,7 @@
         "form_attrs": {
           "data-module": "autocomplete",
           "data-module-tags": "false",
-          "data-module-minimumInputLength": "1"
+          "data-module-minimum-input-length": "0"
         },
         "choices_helper": "vocabularyadmin_get_tags_for_scheming"
       }

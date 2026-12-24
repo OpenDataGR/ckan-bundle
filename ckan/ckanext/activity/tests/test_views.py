@@ -20,6 +20,25 @@ def _clear_activities():
     model.Session.flush()
 
 
+def _resource_creation_activity(resource):
+    """Find the snapshot just after the resource was added to a new dataset."""
+    activities = (
+        model.Session.query(Activity)
+        .filter_by(object_id=resource["package_id"])
+        .all()
+    )
+    matches = [
+        activity
+        for activity in activities
+        if any(
+            r["id"] == resource["id"] and r["name"] == resource["name"]
+            for r in activity.data["package"]["resources"]
+        )
+    ]
+    assert len(matches) == 1, "Expected one snapshot with the original resource"
+    return matches[0]
+
+
 def assert_user_link_in_response(user, response):
     assert (
         '<a href="/user/{}">{}'.format(user["name"], user["fullname"])
@@ -719,13 +738,7 @@ class TestPackage:
     def test_read_dataset_as_it_used_to_be_after_deleting_resource(self, app):
         dataset = factories.Dataset(title="Dataset title")
         resource = factories.Resource(package_id=dataset["id"])
-        activity_list = (
-            model.Session.query(Activity)
-            .filter_by(object_id=dataset["id"])
-            .all()
-        )
-        # Get latest activity (creating the resource)
-        activity = activity_list[-1]
+        activity = _resource_creation_activity(resource)
 
         helpers.call_action(
             "resource_delete",
@@ -743,21 +756,15 @@ class TestPackage:
                 activity_id=activity.id,
             ),
             headers=headers,
+            status=200,
         )
         assert helpers.body_contains(response, "Dataset title")
         assert helpers.body_contains(response, resource["name"])
 
-    @pytest.mark.flaky(retries=3, delay=1)
     def test_read_resource_as_it_used_to_be(self, app):
         dataset = factories.Dataset(title="Dataset title")
         resource = factories.Resource(package_id=dataset["id"], name="Original name")
-        activity_list = (
-            model.Session.query(Activity)
-            .filter_by(object_id=dataset["id"])
-            .all()
-        )
-        # Get latest activity (creating the resource)
-        activity = activity_list[-1]
+        activity = _resource_creation_activity(resource)
 
         helpers.call_action(
             "resource_update",
@@ -778,19 +785,14 @@ class TestPackage:
                 activity_id=activity.id,
             ),
             headers=headers,
+            status=200,
         )
         assert helpers.body_contains(response, "Original name")
 
     def test_read_deleted_resource_as_it_used_to_be(self, app):
         dataset = factories.Dataset(title="Dataset title")
         resource = factories.Resource(package_id=dataset["id"])
-        activity_list = (
-            model.Session.query(Activity)
-            .filter_by(object_id=dataset["id"])
-            .all()
-        )
-        # Get latest activity (creating the resource)
-        activity = activity_list[-1]
+        activity = _resource_creation_activity(resource)
 
         helpers.call_action(
             "resource_delete",
@@ -809,6 +811,7 @@ class TestPackage:
                 activity_id=activity.id,
             ),
             headers=headers,
+            status=200,
         )
         assert helpers.body_contains(response, resource["name"])
 

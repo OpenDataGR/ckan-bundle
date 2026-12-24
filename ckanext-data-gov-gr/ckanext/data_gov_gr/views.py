@@ -424,7 +424,7 @@ def stats_top_creators():
         return auth_response
     stats = DataGovStats()
     extra_vars = {
-        'top_package_creators': stats.top_package_creators()
+        'top_package_creators': stats.top_package_creators_for_sysadmin()
     }
     return render('ckanext/stats/top_creators.html', extra_vars)
 

@@ -17,7 +17,7 @@ from ckanext.scheming.helpers import (
     scheming_display_json_value,
 )
 
-from ckanapi import NotFound
+from ckanapi import NotAuthorized, NotFound
 
 
 class TestLanguageText(object):
@@ -72,6 +72,7 @@ class TestGetPreset(object):
                 u'title',
                 u'tag_string_autocomplete',
                 u'select',
+                u'searchable_select',
                 u'resource_url_upload',
                 u'organization_url_upload',
                 u'resource_format_autocomplete',
@@ -102,6 +103,14 @@ class TestGetPreset(object):
             )
         ) == sorted(preset.items())
 
+    def test_searchable_select_preset(self):
+        preset = scheming_get_preset("searchable_select")
+        assert preset["form_snippet"] == "searchable_select.html"
+        assert preset["display_snippet"] == "select.html"
+        assert preset["validators"] == "scheming_required scheming_choices"
+        assert preset["choices_helper"] == "vocabularyadmin_get_tags_for_scheming"
+        assert preset["form_attrs"]["data-module-minimum-input-length"] == "0"
+
 
 class TestDatastoreChoices(object):
     @patch("ckanext.scheming.helpers.LocalCKAN")
@@ -120,20 +129,7 @@ class TestDatastoreChoices(object):
     @patch("ckanext.scheming.helpers.LocalCKAN")
     def test_no_choices_on_not_authorized(self, LocalCKAN):
         lc = Mock()
-        lc.action.datastore_search.side_effect = NotFound()
-        LocalCKAN.return_value = lc
-        assert (
-            scheming_datastore_choices(
-                {"datastore_choices_resource": "not-allowed"}
-            )
-            == []
-        )
-        lc.action.datastore_search.assert_called_once()
-
-    @patch("ckanext.scheming.helpers.LocalCKAN")
-    def test_no_choices_on_not_authorized(self, LocalCKAN):
-        lc = Mock()
-        lc.action.datastore_search.side_effect = NotFound()
+        lc.action.datastore_search.side_effect = NotAuthorized()
         LocalCKAN.return_value = lc
         assert (
             scheming_datastore_choices(
@@ -158,7 +154,7 @@ class TestDatastoreChoices(object):
             {"value": "three", "label": "four"},
         ]
 
-        LocalCKAN.asset_called_once_with(username="")
+        LocalCKAN.assert_called_once_with(username="")
         lc.action.datastore_search.assert_called_once_with(
             resource_id="simple-one", limit=1000, fields=None
         )
@@ -186,7 +182,7 @@ class TestDatastoreChoices(object):
             {"value": "three", "label": "four"},
         ]
 
-        LocalCKAN.asset_called_once_with(username="")
+        LocalCKAN.assert_called_once_with(username="")
         lc.action.datastore_search.assert_called_once_with(
             resource_id="all-params", limit=5, fields=["a", "b"]
         )

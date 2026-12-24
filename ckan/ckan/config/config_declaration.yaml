@@ -76,15 +76,25 @@ groups:
         internal: true
       - key: MAX_COOKIE_SIZE
         internal: true
+      - key: MAX_FORM_MEMORY_SIZE
+        internal: true
+      - key: MAX_FORM_PARTS
+        internal: true
       - key: PREFERRED_URL_SCHEME
         internal: true
       - key: PRESERVE_CONTEXT_ON_EXCEPTION
         internal: true
       - key: PROPAGATE_EXCEPTIONS
         internal: true
+      - key: PROVIDE_AUTOMATIC_OPTIONS
+        internal: true
+      - key: SECRET_KEY_FALLBACKS
+        internal: true
       - key: SEND_FILE_MAX_AGE_DEFAULT
         internal: true
       - key: SERVER_NAME
+        internal: true
+      - key: SESSION_COOKIE_PARTITIONED
         internal: true
       - key: TEMPLATES_AUTO_RELOAD
         internal: true
@@ -93,6 +103,8 @@ groups:
       - key: TRAP_BAD_REQUEST_ERRORS
         internal: true
       - key: TRAP_HTTP_EXCEPTIONS
+        internal: true
+      - key: TRUSTED_HOSTS
         internal: true
       - key: USE_X_SENDFILE
         internal: true
@@ -256,7 +268,7 @@ groups:
             supported by `Flask-Session
             <https://flask-session.readthedocs.io/en/latest/config.html#SESSION_TYPE>`_
             like ``redis``, ``filesystem``, etc. Keep in mind
-            that certaint session types require additional Python packages and configuration settings.
+            that certain session types require additional Python packages and configuration settings.
             Setting a not supported value will raise an exception on startup.
 
       - key: SESSION_COOKIE_NAME
@@ -326,7 +338,7 @@ groups:
         default: 31_536_000 # 1 year
         description: |
           If :ref:`SESSION_PERMANENT` is enabled, the session’s expiration will be
-          set this number of seconds in the future. Note that you can not set a 
+          set this number of seconds in the future. Note that you can not set a
           session that never expires (only very far into the future).
 
       - key: SESSION_USE_SIGNER
@@ -422,12 +434,6 @@ groups:
           ``file_contents`` will guess the mimetype by the file itself, this tends to be inaccurate.
 
           ``None`` will not store the mimetype for the resource.
-
-      - key: ckan.static_max_age
-        default: 3600
-        type: int
-        example: 2592000
-        description: Controls CKAN static files' cache max age, if we're serving and caching them.
 
       - key: ckan.valid_url_schemes
         type: list
@@ -1189,7 +1195,7 @@ groups:
         default:
           - image_view
           - datatables_view
-        example: image_view webpage_view datatables_view
+        example: image_view datatables_view
         description: |
           Defines the resource views that should be created by default when creating or
           updating a dataset. From this list only the views that are relevant to a particular
@@ -1200,8 +1206,8 @@ groups:
 
 
           .. note:: You must have the relevant view plugins loaded on the ``ckan.plugins`` setting to be able to create the default views, eg::
-                        ckan.plugins = image_view webpage_view geo_view datatables_view ...
-                        ckan.views.default_views = image_view webpage_view datatables_view
+                        ckan.plugins = image_view geo_view datatables_view ...
+                        ckan.views.default_views = image_view datatables_view
 
   - annotation: Theming Settings
     options:
@@ -1293,10 +1299,21 @@ groups:
 
   - annotation: Storage Settings
     options:
+      - key: ckan.uploads_enabled
+        validators: ignore_missing boolean_validator
+        example: false
+        description: |
+          Defines file uploads are enabled or not.
+
+          If enabled also set :ref:`ckan.storage_path` if you want to use internal storage.
+
       - key: ckan.storage_path
         placeholder: /var/lib/ckan/default
         example: /var/lib/ckan/default
-        description: This defines the location of where CKAN will store all uploaded data.
+        description: |
+          This defines the location of where CKAN will store all uploaded data.
+
+          If set to some directory, also set :ref:`ckan.uploads_enabled` to true to enable uploads in the UI.
 
       - key: ckan.max_resource_size
         type: int
@@ -1366,7 +1383,7 @@ groups:
         type: bool
         example: true
         description: |
-          When serving static files, if this setting is ``True``, the applicatin will set the ``X-Sendfile`` header instead of
+          When serving static files, if this setting is ``True``, the application will set the ``X-Sendfile`` header instead of
           serving the files directly with Flask. This will increase performance when serving the assets, but it
           requires that the web server (eg Nginx) supports the ``X-Sendfile`` header. See :ref:`x-sendfile` for more information.
 
@@ -1385,6 +1402,13 @@ groups:
         description: |
           This controls the page where users will be sent after requesting a password reset.
           This is ordinarily the home page, but specific sites may prefer somewhere else.
+
+      - key: ckan.user.reset_key_lifetime
+        type: int
+        default: 3600
+        example: 86400
+        description: |
+          Number of seconds a password reset or user invite key remains valid after it is created.
 
   # TODO: move to activity extension
   - annotation: Activity Streams Settings
@@ -1658,6 +1682,22 @@ groups:
         type: bool
         example: "true"
         description: Whether or not to use STARTTLS when connecting to the SMTP server.
+
+      - key: smtp.starttls_verify
+        type: bool
+        default: true
+        example: "true"
+        description: Whether or not to validate the SMTP server TLS certificate.
+
+      - key: smtp.starttls_ca_bundle
+        validators: ignore_empty
+        example: /path/to/ca-bundle.crt
+        description: |
+          The CA bundle path to use for TLS certificate validation. If not given
+          the system’s default CA certificates will be used. The value can be either a
+          a file of concatenated CA certificates or a directory containing several CA
+          certificates as described in the
+          `Python documentation <https://docs.python.org/3/library/ssl.html#ssl.create_default_context>`_.
 
       - key: smtp.user
         example: username@example.com

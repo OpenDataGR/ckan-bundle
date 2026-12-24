@@ -74,7 +74,7 @@ def get_wysiwyg_editor():
 def render_organization_content(content):
     if not get_wysiwyg_editor():
         content = render_content(content)
-    return tk.literal(scope_organization_html(content))
+    return tk.literal(scope_organization_html(content, tk.config.get('ckan.site_url', '')))
 
 
 def get_recent_blog_posts(number=5, exclude=None):

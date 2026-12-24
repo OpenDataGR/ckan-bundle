@@ -17,12 +17,11 @@ from ckanext.archiver.tasks import update_package
 class TestApi(object):
 
     @pytest.fixture(autouse=True)
-    @pytest.mark.usefixtures(u"clean_db")
     def initial_data(cls, clean_db):
         archiver_model.init_tables(model.meta.engine)
         cls.temp_dir = tempfile.mkdtemp()
 
-    def test_package_show(self, client):
+    def test_package_show(self, client, azure_uploads):
         url = client + '/?status=200&content=test&content-type=csv'
         testipipe = plugins.get_plugin('testipipe')
         testipipe.reset()
@@ -39,6 +38,7 @@ class TestApi(object):
         }
         pkg = factories.Dataset(**pkg_dict)
         update_package(pkg['id'])
+        assert len(azure_uploads) == 1
 
         result = helpers.call_action(
             "package_show",

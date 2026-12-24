@@ -483,7 +483,7 @@ ol.proj.addProjection(createEPSG4326Proj('EPSG:4326:LONLAT', 'enu'));
                     if (this.erroredSources.length > 0) {
                         var _thisMap = this;
                         $(this.errorDiv)
-                            .text("Layers in error - See console for details ")
+                            .text("Δεν ήταν δυνατή η φόρτωση των επιπέδων του χάρτη. ")
                             .append($("<button>Retry</button>").click(function() {
                                 _thisMap.erroredSources.forEach(function(src) {
                                     src.setState(ol.source.State.READY);
@@ -935,6 +935,13 @@ ol.proj.addProjection(createEPSG4326Proj('EPSG:4326:LONLAT', 'enu'));
         )
     }
 
+    function readServiceDocument(response) {
+        if (!response.ok) {
+            throw new Error("HTTP " + response.status + " — Η προεπισκόπηση της υπηρεσίας δεν είναι διαθέσιμη.");
+        }
+        return response.text();
+    }
+
     var fetchWFSCapas = function (url, callback, failCallback) {
 
 
@@ -944,11 +951,7 @@ ol.proj.addProjection(createEPSG4326Proj('EPSG:4326:LONLAT', 'enu'));
         }
         fetch(url + (url.indexOf('?')>=0?'&':'?') + kvp2string(params),
             {method:'GET', credentials: 'include'}
-        ).then(
-            function(response) {
-                return response.text();
-            }
-        ).then(
+        ).then(readServiceDocument).then(
             function(text) {
                 var capabilities = OL_HELPERS.parseWfsCapabilities($.parseXML(text))
                 callback(capabilities)
@@ -969,11 +972,7 @@ ol.proj.addProjection(createEPSG4326Proj('EPSG:4326:LONLAT', 'enu'));
         }
         fetch(url + (url.indexOf('?')>=0?'&':'?') + kvp2string(params),
             {method:'GET', credentials: 'include'}
-        ).then(
-            function(response) {
-                return response.text();
-            }
-        ).then(
+        ).then(readServiceDocument).then(
             function(text) {
                 var capabilities = $.parseXML(text);
                 callback(OL_HELPERS.parseFeatureTypeDescription(capabilities))
@@ -1101,11 +1100,7 @@ ol.proj.addProjection(createEPSG4326Proj('EPSG:4326:LONLAT', 'enu'));
 
         fetch(url + (url.indexOf('?')>=0?'&':'?') + kvp2string(params),
             {method:'GET', credentials: 'include'}
-        ).then(
-            function(response) {
-                return response.text();
-            }
-        ).then(
+        ).then(readServiceDocument).then(
             function(text) {
                 var capabilities = wmtsFormat.read(text);
                 callback(capabilities)

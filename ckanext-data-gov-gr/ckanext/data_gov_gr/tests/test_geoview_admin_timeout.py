@@ -1,3 +1,5 @@
+from unittest.mock import patch
+
 import pytest
 from bs4 import BeautifulSoup
 
@@ -13,9 +15,11 @@ from ckanext.geoview import utils
 @pytest.mark.ckan_config("ckan.plugins", "activity data_gov_gr geo_view pages showcase matomo")
 @pytest.mark.usefixtures("with_plugins", "clean_db")
 def test_admin_timeout_selection(app, monkeypatch, migrate_db_for):
-    migrate_db_for("activity")
-    migrate_db_for("pages")
-    migrate_db_for("showcase")
+    # Keep Alembic from disabling loggers used by later tests.
+    with patch("logging.config.fileConfig"):
+        migrate_db_for("activity")
+        migrate_db_for("pages")
+        migrate_db_for("showcase")
     key = utils.SERVICE_PROXY_TIMEOUT_OVERRIDE
     base = "ckanext.geoview.service_proxy.total_timeout"
     monkeypatch.setitem(config, base, "45")

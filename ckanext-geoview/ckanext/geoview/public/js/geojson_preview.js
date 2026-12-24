@@ -89,10 +89,11 @@ ckan.module('geojsonpreview', function (jQuery, _) {
     },
 
     showError: function (jqXHR, textStatus, errorThrown) {
-      if (textStatus == 'error' && jqXHR.responseText.length) {
-        this.el.html(jqXHR.responseText);
+      var plain = jqXHR.getResponseHeader && jqXHR.getResponseHeader('Content-Type');
+      if (textStatus === 'error' && /^text\/plain\b/i.test(plain) && jqXHR.responseText) {
+        this.el.text(jqXHR.responseText);
       } else {
-        this.el.html(this.i18n('error', {text: textStatus, error: errorThrown}));
+        this.el.text(this.i18n('error', {text: textStatus, error: errorThrown}));
       }
     },
 

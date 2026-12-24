@@ -219,7 +219,7 @@ def test_render_converts_gitbook_blocks():
     assert 'Βήμα ένα' in html and '{% step' not in html
     assert '<a href="https://guides.example/guides/api">' in html
     assert 'Γραμμή ένα<br>' in html
-    assert '<details open>' in html and '<em>με</em>' in html
+    assert '<details open' in html and '<em>με</em>' in html
     assert '{% raw %} μένει όπως είναι' in html
 
 
@@ -234,9 +234,9 @@ def test_render_handles_gitbook_escapes_and_email_links():
 
     assert 'Το https:// URL, A &amp; B, &lt;org-slug&gt; και <code>κώδικας \\&amp; μένει</code>' in html
     assert 'μετατροπή.<br><br>' in html
-    # Το mailto βγαίνει κωδικοποιημένο σε entities και δεν γίνεται σχετικό link των οδηγών
-    assert 'href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;' in html
-    assert 'guides.example/guides/&#109;' not in html
+    # Το mailto μένει mailto (το nh3 αποκωδικοποιεί τα entities) και δεν γίνεται σχετικό link των οδηγών
+    assert 'href="mailto:opendata@example.gr"' in html
+    assert 'guides.example/guides/mailto' not in html
 
 
 def test_render_cleans_autolinks_from_llms_full():

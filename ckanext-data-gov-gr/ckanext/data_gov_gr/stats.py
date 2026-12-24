@@ -6,6 +6,8 @@ import logging
 from collections.abc import Iterable
 from typing import Optional
 
+import sqlalchemy as sa
+
 import ckan.model as model
 from ckan.plugins import toolkit as tk
 
@@ -158,6 +160,33 @@ class DataGovStats(core_stats.Stats):
         except Exception as e:  # pragma: no cover - defensive
             log.error('Error in datasets_by_publisher_type: %s', e)
             return []
+
+    @classmethod
+    def top_package_creators_for_sysadmin(
+            cls, limit: int = 10) -> list[tuple[Optional[model.User], int]]:
+        """
+        Χρήστες με τα περισσότερα δημόσια σύνολα, για τη σελίδα μόνο των sysadmins.
+
+        Από το CKAN 2.11.4 το ``top_package_creators`` του core επιστρέφει κενή
+        λίστα όταν ``ckan.auth.public_user_details = false``, ακόμα και για
+        sysadmin. Εδώ γίνεται το ίδιο query χωρίς αυτόν τον έλεγχο· το
+        ``top_package_creators`` μένει όπως στο core για τις δημόσιες χρήσεις.
+        """
+        count = sa.func.count(model.Package.creator_user_id)
+        userid_count = (
+            model.Session.query(model.Package.creator_user_id, count)
+            .filter(model.Package.state == 'active')
+            .filter(model.Package.private == False)  # noqa: E712
+            .group_by(model.Package.creator_user_id)
+            .order_by(count.desc())
+            .limit(limit)
+            .all()
+        )
+        return [
+            (model.Session.query(model.User).get(str(user_id)), num)
+            for user_id, num in userid_count
+            if user_id
+        ]
 
     def datasets_by_organization(self) -> list[tuple[str, str, int]]:
         """Return number of datasets per organization."""

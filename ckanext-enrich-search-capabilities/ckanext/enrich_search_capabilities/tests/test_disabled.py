@@ -57,6 +57,7 @@ def test_disabled_live_search_action_is_unavailable():
     )
 
 
+@pytest.mark.usefixtures("clean_index")
 def test_disabled_live_search_page_has_no_module(app):
     response = app.get(toolkit.url_for("dataset.search"), status=200)
     body = response.get_data(as_text=True)

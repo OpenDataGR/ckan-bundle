@@ -17,5 +17,10 @@ tmp/*
 package/DEBIAN/control
 *.swp
 
+# Ignore IDE files
+*.iml
+modules.xml
+profiles_settings.xml
+
 # IDE
 .idea

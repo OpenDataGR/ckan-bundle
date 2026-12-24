@@ -12,6 +12,7 @@ import datetime
 from ckan.plugins import toolkit
 from ckan.tests import factories, helpers
 
+from ckanext.pages.db import Page
 from ckanext.pages.logic import schema
 
 ckan_29_or_higher = toolkit.check_ckan_version(u'2.9')
@@ -203,9 +204,11 @@ class TestPages():
         assert field.get('data-module-isolate') == 'true'
 
         content = '<style>body {max-width: 980px;}</style><p>MeteoKav</p>'
-        app.post(new_url, params={
-            'title': 'Weather', 'name': 'weather', 'content': content, 'private': False,
-        }, extra_environ=env)
+        params = {'name': 'weather', 'content': content + '<script src="/chart.js"></script>', 'private': False}
+        response = app.post(new_url, params=dict(params, title=''), extra_environ=env)
+        assert html.fromstring(response.body).get_element_by_id('field-content-ck').value.strip() == content
+        app.post(new_url, params=dict(params, title='Weather'), extra_environ=env)
+        assert Page.get(group_id=org['id'], name='weather').content == content
         edit_url = toolkit.url_for('pages.organization_pages_edit', id=org['name'], page='weather')
         response = app.get(edit_url, status=200, extra_environ=env)
         field = html.fromstring(response.body).get_element_by_id('field-content-ck')
@@ -245,7 +248,7 @@ class TestPages():
         url = toolkit.url_for('pages.organization_pages_show',
                               id=org['name'], page='weather')
         response = app.get(url, status=200)
-        assert '<script type="application/json" id="chart-data">[1,2]</script>' in response.body
+        assert 'chart-data' not in response.body
         assert '@scope (.ckanext-pages-org-article)' in response.body
         assert ':scope {max-width: 980px;}' in response.body
         assert '<td>Quality flags</td>' in response.body
@@ -254,7 +257,64 @@ class TestPages():
             'ckanext_pages_show', {'user': user['name']},
             org_id=org['id'], page='weather',
         )
-        assert saved['content'] == content
+        assert '<script' not in saved['content']
+        assert 'body {max-width: 980px;}' in saved['content']
+        assert '@scope' not in saved['content']
+        assert next(iter(saved['revisions'].values()))['content'] == saved['content']
+
+    @pytest.mark.ckan_config('ckanext.pages.organization', True)
+    @pytest.mark.ckan_config('ckanext.pages.editor', 'ckeditor')
+    def test_existing_organization_html_is_clean_on_read_without_rewriting(self, app):
+        user = factories.Sysadmin()
+        env = {'REMOTE_USER': user['name'].encode('ascii')}
+        org = factories.Organization()
+        source = '<style>body {color: navy}</style><p onclick="handler()">Weather</p><script src="/chart.js"></script>'
+        page = Page(group_id=org['id'], name='legacy', title='Legacy', content=source, private=False, revisions={})
+        page.save()
+        kwargs = dict(id=org['name'], page='legacy')
+        response = app.get(toolkit.url_for('pages.organization_pages_show', **kwargs), status=200)
+        article = html.fromstring(response.body).find('.//div[@class="ckanext-pages-org-article"]')
+        assert article.find('script') is None
+        assert article.find('p').attrib == {}
+        assert ':scope {color: navy}' in article.find('style').text
+        url = toolkit.url_for('pages.organization_pages_edit', **kwargs)
+        response = app.get(url, status=200, extra_environ=env)
+        value = html.fromstring(response.body).get_element_by_id('field-content-ck').value.strip()
+        assert value == '<style>body {color: navy}</style><p>Weather</p>'
+        assert Page.get(group_id=org['id'], name='legacy').content == source
+        app.post(url, params=dict(title='Legacy', name='legacy', content=value, private=False), extra_environ=env)
+        assert Page.get(group_id=org['id'], name='legacy').content == value
+
+    @pytest.mark.ckan_config('ckanext.pages.group', True)
+    @pytest.mark.ckan_config('ckanext.pages.editor', 'ckeditor')
+    def test_shared_action_filters_organizations_only(self, app):
+        user = factories.Sysadmin()
+        org = factories.Organization()
+        group = factories.Group()
+        source = '<script type="application/json">[1]</script><p>Weather</p>'
+        for owner in (org['id'], group['id'], None):
+            helpers.call_action(
+                'ckanext_pages_update', {'user': user['name']}, org_id=owner,
+                name='weather', title='Weather', content=source, private=False,
+            )
+            saved = Page.get(group_id=owner, name='weather')
+            assert saved.content == ('<p>Weather</p>' if owner == org['id'] else source)
+
+    @pytest.mark.ckan_config('ckanext.pages.organization', True)
+    @pytest.mark.ckan_config('ckanext.pages.editor', 'medium')
+    def test_medium_uses_clean_html_and_escapes_its_hidden_input(self, app):
+        user = factories.Sysadmin()
+        org = factories.Organization()
+        source = '<p title="Forecast">Weather</p>'
+        helpers.call_action(
+            'ckanext_org_pages_update', {'user': user['name']}, org_id=org['id'],
+            name='weather', title='Weather', content=source + '<script src="/chart.js"></script>',
+        )
+        url = toolkit.url_for('pages.organization_pages_edit', id=org['name'], page='weather')
+        response = app.get(url, status=200, extra_environ={'REMOTE_USER': user['name'].encode('ascii')})
+        form = html.fromstring(response.body)
+        assert form.find('.//input[@name="content"]').get('value') == source
+        assert form.get_element_by_id('field-content-editor').find('p').get('title') == 'Forecast'
 
     @pytest.mark.ckan_config('ckanext.pages.organization', True)
     @pytest.mark.ckan_config('ckanext.pages.editor', '')
@@ -285,7 +345,7 @@ class TestPages():
         helpers.call_action(
             'ckanext_org_pages_update', {'user': user['name']},
             org_id=org['id'], name='forecast', title='Forecast',
-            content='**Forecast**\n\n<style>body strong {color: navy}</style>',
+            content='**Forecast**\n\n<style>body strong {color: navy}</style>\n\n<script src="/chart.js"></script>',
             private=False,
         )
 
@@ -295,6 +355,7 @@ class TestPages():
         assert '<strong>Forecast</strong>' in response.body
         assert '@scope (.ckanext-pages-org-article)' in response.body
         assert ':scope strong {color: navy}' in response.body
+        assert '/chart.js' not in response.body
 
     def test_group_pages_index(self, app):
         user = factories.Sysadmin()

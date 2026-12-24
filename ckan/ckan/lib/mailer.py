@@ -3,10 +3,13 @@ from __future__ import annotations
 
 import codecs
 import os
+import secrets
 import smtplib
 import socket
+import ssl
 import logging
 import mimetypes
+from urllib.parse import urlparse
 from time import time
 from typing import Any, Iterable, Optional, Tuple, Union, IO
 
@@ -93,11 +96,22 @@ def _mail_recipient(
     # Send the email using Python's smtplib.
     smtp_server = config.get('smtp.server')
     smtp_starttls = config.get('smtp.starttls')
+    smtp_starttls_verify = config.get('smtp.starttls_verify')
+    smtp_starttls_ca_bundle = config.get('smtp.starttls_ca_bundle')
+    if smtp_starttls_ca_bundle and not os.path.exists(smtp_starttls_ca_bundle):
+        raise MailerException(
+            "SMTP CA bundle path (smtp.starttls_ca_bundle) "
+            f"does not exist: {smtp_starttls_ca_bundle}"
+        )
     smtp_user = config.get('smtp.user')
     smtp_password = config.get('smtp.password')
 
+    host, port = _parse_smtp_server(smtp_server)
+    if not host:
+        raise MailerException('SMTP server hostname is not configured')
+
     try:
-        smtp_connection = smtplib.SMTP(smtp_server)
+        smtp_connection = smtplib.SMTP(host, port)
     except (socket.error, smtplib.SMTPConnectError) as e:
         log.exception(e)
         raise MailerException('SMTP server could not be connected to: "%s" %s'
@@ -111,7 +125,26 @@ def _mail_recipient(
         # connection into TLS mode.
         if smtp_starttls:
             if smtp_connection.has_extn('STARTTLS'):
-                smtp_connection.starttls()
+                if smtp_starttls_verify:
+                    if smtp_starttls_ca_bundle:
+                        if os.path.isfile(smtp_starttls_ca_bundle):
+                            context = ssl.create_default_context(
+                                cafile=smtp_starttls_ca_bundle
+                            )
+                        elif os.path.isdir(smtp_starttls_ca_bundle):
+                            context = ssl.create_default_context(
+                                capath=smtp_starttls_ca_bundle
+                            )
+                        else:
+                            raise MailerException(
+                                "SMTP CA bundle path (smtp.starttls_ca_bundle) "
+                                f"can not be accessed: {smtp_starttls_ca_bundle}"
+                            )
+                    else:
+                        context = ssl.create_default_context()
+                    smtp_connection.starttls(context=context)
+                else:
+                    smtp_connection.starttls()
                 # Re-identify ourselves over TLS connection.
                 smtp_connection.ehlo()
             else:
@@ -124,7 +157,7 @@ def _mail_recipient(
             smtp_connection.login(smtp_user, smtp_password)
 
         smtp_connection.sendmail(mail_from, [recipient_email], msg.as_string())
-        log.info("Sent email to {0}".format(recipient_email))
+        log.info("Sent email to %s", recipient_email)
 
     except smtplib.SMTPException as e:
         msg = '%r' % e
@@ -282,7 +315,7 @@ def send_invite(
 
 
 def create_reset_key(user: model.User):
-    user.reset_key = make_key()
+    user.reset_key = f'{int(time())}:{make_key()}'
     model.repo.commit_and_remove()
 
 
@@ -290,9 +323,33 @@ def make_key():
     return codecs.encode(os.urandom(16), 'hex').decode()
 
 
-def verify_reset_link(user: model.User, key: Optional[str]) -> bool:
-    if not key:
+def verify_reset_link(user: model.User, key: Any) -> bool:
+    if not isinstance(key, str) or not key.strip() or not user.reset_key:
         return False
-    if not user.reset_key or len(user.reset_key) < 5:
+    if not secrets.compare_digest(key.strip(), user.reset_key):
         return False
-    return key.strip() == user.reset_key
+    timestamp = user.reset_key.partition(':')[0]
+    if not timestamp.isdigit():
+        return False
+    lifetime = config.get('ckan.user.reset_key_lifetime')
+    return time() - int(timestamp) < lifetime
+
+
+def _parse_smtp_server(smtp_server: str) -> tuple[str | None, int]:
+    """Parse SMTP server that may include port.
+
+    Examples:
+        'smtp.example.com' -> ('smtp.example.com', 0)
+        'smtp.example.com:587' -> ('smtp.example.com', 587)
+        '[::1]:587' -> ('::1', 587)
+    """
+    default_port = 0
+
+    if "://" not in smtp_server:
+        smtp_server = f"smtp://{smtp_server}"
+
+    parsed = urlparse(smtp_server)
+    host = parsed.hostname
+    port = parsed.port or default_port
+
+    return host, port

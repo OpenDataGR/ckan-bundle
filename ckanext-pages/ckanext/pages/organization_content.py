@@ -1,9 +1,14 @@
-"""Keep styles from trusted organization articles local to the article."""
+"""Prepare organization HTML for storage, editing and display."""
 
 from html import escape
 
 import html5lib
 import tinycss2
+
+from ckanext.pages.html_sanitizer import clean_declarations, cleaner, is_resource_view
+
+
+_ARTICLE = 'ckanext-pages-org-article'
 
 
 def _skip_space(tokens, index):
@@ -53,30 +58,33 @@ def _article_selectors(tokens):
     return ', '.join(dict.fromkeys(_scope_selector(group) for group in groups))
 
 
-def _article_rules(rules):
+def _article_rules(rules, scoped):
     for rule in rules:
         if rule.type not in ('qualified-rule', 'at-rule'):
+            if not scoped and rule.type in ('whitespace', 'comment'):
+                yield rule.serialize()
             continue
         # A stray closing brace in a selector could end the outer @scope.
         if any(token.type == 'error' for token in rule.prelude):
             continue
         if rule.type == 'qualified-rule':
-            selector = _article_selectors(rule.prelude)
-            yield '%s {%s}' % (selector, tinycss2.serialize(rule.content))
+            selector = (_article_selectors(rule.prelude) + ' ' if scoped
+                        else tinycss2.serialize(rule.prelude))
+            yield '%s{%s}' % (selector, clean_declarations(rule.content))
         # Imports and document-wide definitions cannot be scoped to an article.
         elif (rule.type == 'at-rule' and rule.content is not None
               and rule.lower_at_keyword in ('media', 'supports', 'container')):
             nested = tinycss2.parse_rule_list(rule.content)
-            yield '@%s %s {%s}' % (
+            yield '@%s%s{%s}' % (
                 rule.lower_at_keyword, tinycss2.serialize(rule.prelude),
-                ''.join(_article_rules(nested)))
+                ''.join(_article_rules(nested, scoped)))
 
 
-def _article_element(document):
+def _article_element(document, scoped):
     article = document.createElement('div')
     bodies = document.getElementsByTagName('body')
     roots = [document.documentElement] + list(bodies)
-    classes = ['ckanext-pages-org-article']
+    classes = []
     styles = []
     for root in roots:
         classes.extend(root.getAttribute('class').split())
@@ -85,19 +93,29 @@ def _article_element(document):
         for attr in ('lang', 'dir'):
             if root.hasAttribute(attr):
                 article.setAttribute(attr, root.getAttribute(attr))
-    article.setAttribute('class', ' '.join(dict.fromkeys(classes)))
     if styles:
         article.setAttribute('style', '; '.join(styles))
 
-    # HTML5 also places leading scripts and styles in an implicit head.
-    # Keep their order without lifting descendants out of a fallback.
+    # A pasted document may carry presentation attributes on html/body.
+    # Keep those on a single div across editor round trips. Ordinary HTML
+    # fragments only need the article wrapper at display time.
     head = document.getElementsByTagName('head')[0]
-    for child in list(head.childNodes):
-        if child.nodeName in ('style', 'script', 'noscript'):
-            article.appendChild(child)
+    children = [child for child in head.childNodes if child.nodeName == 'style']
     for body in bodies:
-        for child in list(body.childNodes):
-            article.appendChild(child)
+        children.extend(body.childNodes)
+    if classes or article.hasAttributes():
+        article.setAttribute('class', ' '.join(dict.fromkeys([_ARTICLE] + classes)))
+    elif scoped:
+        elements = [child for child in children if child.nodeType == child.ELEMENT_NODE
+                    or (child.nodeType == child.TEXT_NODE and child.data.strip())]
+        if (len(elements) == 1 and elements[0].nodeName == 'div'
+                and _ARTICLE in elements[0].getAttribute('class').split()):
+            return elements[0]
+        article.setAttribute('class', _ARTICLE)
+    else:
+        article = document.createDocumentFragment()
+    for child in children:
+        article.appendChild(child)
     return article
 
 
@@ -112,60 +130,64 @@ def _set_text(node, text):
     node.appendChild(node.ownerDocument.createTextNode(text))
 
 
-def _render_fragment(root, *, in_noscript=False):
+def _render_fragment(root, scoped, site_url):
     pending = list(root.childNodes)
     while pending:
         node = pending.pop()
         if node.nodeType != node.ELEMENT_NODE:
             continue
         name = node.tagName
-        # With namespaceHTMLElements=False only foreign elements have a namespace.
-        foreign = node.namespaceURI is not None
-        if (name in ('link', 'base', 'meta')
-                or (name == 'title' and node.parentNode is root)
-                or (foreign and name in ('xmp', 'iframe', 'noembed', 'noframes', 'noscript'))
-                or (in_noscript and name == 'noscript')):
+        # Avoid reinterpreting foreign elements or scripting-dependent fallback
+        # text as HTML when serializing the document for the final sanitizer.
+        if node.namespaceURI is not None or name in ('script', 'noscript', 'template'):
             node.parentNode.removeChild(node)
-            continue
-
-        if name == 'noscript':
-            # With scripting enabled this is raw text. Process the fallback
-            # separately so its markup and styles stay inside noscript.
-            source = _text(node)
-            fallback = html5lib.parseFragment(
-                source, treebuilder='dom', namespaceHTMLElements=False, scripting=False)
-            text = _render_fragment(fallback, in_noscript=True)
-            if '</noscript' in text.lower():
-                text = escape(source, quote=False)
-            _set_text(node, text)
-        elif name == 'style' or (foreign and name == 'script'):
-            text = _text(node)
-            if name == 'style':
-                css = ''.join(_article_rules(tinycss2.parse_stylesheet(text)))
-                text = '@scope (.ckanext-pages-org-article) {\n%s\n}' % css
-            # html5lib emits raw text for these tag names in every namespace.
-            # Browsers decode entities in SVG and MathML, unlike HTML.
-            _set_text(node, escape(text, quote=False) if foreign else text)
+        elif name == 'iframe':
+            if not is_resource_view(node.getAttribute('src'), site_url):
+                node.parentNode.removeChild(node)
+            else:
+                _set_text(node, '')
+        elif name == 'style':
+            rules = tinycss2.parse_stylesheet(_text(node))
+            css = ''.join(_article_rules(rules, scoped))
+            if scoped:
+                css = '@scope (.%s) {\n%s\n}' % (_ARTICLE, css)
+            # CSS serialization must never produce an HTML raw-text end tag.
+            if '</style' in css.lower():
+                css = css.replace('</', r'<\/')
+            _set_text(node, css)
         else:
-            if not foreign and name in ('pre', 'listing', 'textarea'):
-                # The browser will consume one leading newline on reparse.
+            if name in ('pre', 'listing'):
+                # Both the sanitizer and the browser consume a leading newline.
                 first = node.firstChild
                 if first and first.nodeType == node.TEXT_NODE and first.data.startswith('\n'):
-                    first.data = '\n' + first.data
+                    first.data = '\n\n' + first.data
             pending.extend(node.childNodes)
 
-    return html5lib.serialize(root, tree='dom', quote_attr_values='always',
-                              omit_optional_tags=False, escape_lt_in_attrs=True)
+    fragment = html5lib.serialize(
+        root, tree='dom', quote_attr_values='always',
+        omit_optional_tags=False, escape_lt_in_attrs=True)
+    # Sanitize after all transformations, including HTML5 error recovery.
+    return cleaner(site_url).clean(fragment)
 
 
-def scope_organization_html(content):
-    """Render a balanced fragment without changing the saved editor source."""
+def _prepare_html(content, scoped, site_url):
+    if not content:
+        return ''
     try:
-        # HTML5 error recovery retains content after stray </body> or </html>
-        # without rewriting literal strings inside CSS, attributes or text.
+        # HTML5 error recovery retains content after stray </body> or </html>.
         document = html5lib.parse(str(content), treebuilder='dom',
                                   namespaceHTMLElements=False, scripting=True)
-        return _render_fragment(_article_element(document))
+        return _render_fragment(_article_element(document, scoped), scoped, site_url)
     except RecursionError:
-        # Never pass the original styles through if a tree is too deep.
+        # Never pass the original markup through if a tree is too deep.
         return escape(str(content))
+
+
+def clean_organization_source(content, site_url=''):
+    """Return sanitized editor HTML, without applying display-only CSS scope."""
+    return _prepare_html(content, False, site_url)
+
+
+def scope_organization_html(content, site_url=''):
+    """Sanitize the final HTML after Markdown conversion and CSS scoping."""
+    return _prepare_html(content, True, site_url)

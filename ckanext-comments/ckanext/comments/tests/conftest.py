@@ -7,7 +7,7 @@ import ckanext.comments.tests.factories as factories
 
 
 @pytest.fixture
-def clean_db(reset_db, monkeypatch):
+def clean_db(reset_db, monkeypatch, with_plugins):
     reset_db()
     monkeypatch.setattr(model.repo, "_alembic_ini", _resolve_alembic_config("comments"))
     model.repo.upgrade_db()

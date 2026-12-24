@@ -1,3 +1,5 @@
+import json
+
 import pytest
 
 from ckan.tests.helpers import call_action
@@ -59,7 +61,7 @@ class TestSchemingParseSupport(BaseParseTest):
         assert dataset["frequency"] == "http://purl.org/cld/freq/daily"
         assert dataset["access_rights"] == "public"
         assert dataset["provenance"] == "Some statement about provenance"
-        assert dataset["dcat_type"] == "test-type"
+        assert json.loads(dataset["dcat_type"]) == ["test-type"]
 
         assert dataset["issued"] == "2012-05-10"
         assert dataset["modified"] == "2012-05-10T21:04:00"

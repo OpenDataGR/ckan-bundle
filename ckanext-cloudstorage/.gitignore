@@ -20,3 +20,8 @@ fl_notes.txt
 !alembic.ini
 .noseids
 *~
+
+# Ignore IDE files
+*.iml
+modules.xml
+profiles_settings.xml

@@ -2220,22 +2220,26 @@ class TestVocabularyUpdate(object):
         with pytest.raises(logic.ValidationError):
             helpers.call_action("vocabulary_update")
 
-    @pytest.mark.parametrize("tags", [])
+    @pytest.mark.parametrize(
+        "tags",
+        [
+            pytest.param([{"id": "xxx"}, {"name": "foo"}], id="missing-name"),
+            pytest.param([{"name": "foo"}, {"name": None}], id="null-name"),
+            pytest.param([{"name": "foo"}, {"name": ""}], id="empty-name"),
+            pytest.param([{"name": "foo"}, {"name": "f"}], id="too-short"),
+            pytest.param([{"name": "f" * 200}, {"name": "foo"}], id="too-long"),
+            pytest.param([{"name": "Invalid!"}, {"name": "foo"}], id="invalid-character"),
+        ],
+    )
     @pytest.mark.usefixtures("non_clean_db")
     def test_with_bad_tags(self, tags):
         vocab = factories.Vocabulary()
-        for tags in [
-            [{"id": "xxx"}, {"name": "foo"}],
-            [{"name": "foo"}, {"name": None}],
-            [{"name": "foo"}, {"name": ""}],
-            [{"name": "foo"}, {"name": "f"}],
-            [{"name": "f" * 200}, {"name": "foo"}],
-            [{"name": "Invalid!"}, {"name": "foo"}],
-        ]:
-            with pytest.raises(logic.ValidationError):
-                helpers.call_action(
-                    "vocabulary_update", id=vocab["id"], tags=tags
-                )
+        with pytest.raises(logic.ValidationError) as exc:
+            helpers.call_action("vocabulary_update", id=vocab["id"], tags=tags)
+
+        assert "tags" in exc.value.error_dict
+        updated = helpers.call_action("vocabulary_show", id=vocab["id"])
+        assert updated["tags"] == []
 
     @pytest.mark.usefixtures("non_clean_db")
     def test_with_no_tags(self):

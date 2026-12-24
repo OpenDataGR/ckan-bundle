@@ -164,7 +164,7 @@
                 var url = proxyServiceUrl || parsedUrl[0];
 
                 var ftName = parsedUrl.length > 1 && parsedUrl[1];
-                OL_HELPERS.withFeatureTypesLayers(url, layerProcessor, ftName, map, true /* useGET */);
+                return OL_HELPERS.withFeatureTypesLayers(url, layerProcessor, ftName, map, true /* useGET */);
             },
             'wms' : function(resource, proxyUrl, proxyServiceUrl, layerProcessor, map, olConfig) {
                 var parsedUrl = resource.url.split('#');
@@ -179,6 +179,15 @@
                 var url = proxyServiceUrl || rawGetMapUrl;
 
                 var layerName = parsedUrl.length > 1 && parsedUrl[1];
+                if (proxyGetMap && proxyServiceUrl) {
+                    var addLayer = layerProcessor;
+                    layerProcessor = function(layer) {
+                        layer.getSource().on('tileloaderror', function() {
+                            map.logError(_('Δεν ήταν δυνατή η φόρτωση της εικόνας του χάρτη από τον πάροχο.'));
+                        });
+                        addLayer(layer);
+                    };
+                }
                 return OL_HELPERS.withWMSLayers(url, getMapUrl, layerProcessor, layerName, true /* useTiling*/, map, wmsOptions );
             },
             'wmts' : function(resource, proxyUrl, proxyServiceUrl, layerProcessor, map) {
@@ -187,7 +196,7 @@
                 var url = proxyServiceUrl || parsedUrl[0];
 
                 var layerName = parsedUrl.length > 1 && parsedUrl[1];
-                OL_HELPERS.withWMTSLayers(url, layerProcessor, layerName);
+                return OL_HELPERS.withWMTSLayers(url, layerProcessor, layerName);
             },
             'esrigeojson': function (resource, proxyUrl, proxyServiceUrl, layerProcessor, map) {
                 var url = proxyUrl || resource.url;

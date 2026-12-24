@@ -1,3 +1,7 @@
 ckan.log
 *.pyc
 *.egg-info/
+
+# IDE files
+.idea/
+*.iml

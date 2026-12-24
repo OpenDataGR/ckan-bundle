@@ -4,3 +4,8 @@ links/*
 build/*
 dist/*
 .eggs/*
+
+# Ignore IDE files
+*.iml
+modules.xml
+profiles_settings.xml

@@ -105,8 +105,6 @@ class TestMultipartUpload(object):
     def test_reupload(self):
         filename = "file.txt"
         res = factories.Resource()
-        from icecream import ic
-        ic(res["id"])
 
         fp = BytesIO(b"b" * 10)
         fp.seek(0)

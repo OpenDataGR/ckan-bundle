@@ -5,6 +5,9 @@
 
 {{ form.errors(error_summary) }}
 
+{# Από το CKAN 2.11.5 ο τύπος της προβολής διαβάζεται από τη φόρμα (όπως στο core template) #}
+{{ form.hidden('view_type', value=resource_view.view_type) }}
+
 {% if data.view_type in ["charts_view", "charts_builder_view"] %}
     {% include form_template %}
 {% else %}

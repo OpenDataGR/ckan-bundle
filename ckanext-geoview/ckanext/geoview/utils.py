@@ -8,6 +8,7 @@ from six.moves.urllib.parse import parse_qsl, urlencode, urlsplit
 from ckan import plugins as p
 from ckan.plugins import toolkit
 from ckanext.geoview import preview, safe_http
+from ckanext.geoview.service_policy import SERVICE_MODE, service_inspection
 
 log = logging.getLogger(__name__)
 
@@ -89,7 +90,7 @@ def proxy_service_resource(request, context, data_dict):
     log.info("Proxify resource {id}".format(id=resource_id))
     resource = toolkit.get_action("resource_show")(context, {"id": resource_id})
     url = resource["url"]
-    return proxy_service_url(request, url, resource_id)
+    return proxy_service_url(request, url, resource_id, resource_format=resource.get("format") or "")
 
 
 def _prepare_service_proxy_request(req, url):
@@ -145,11 +146,17 @@ def _prepare_service_proxy_request(req, url):
     return method, url, headers, body
 
 
-def proxy_service_url(req, url, source_id=None):
+def proxy_service_url(req, url, source_id=None, *, resource_format=None):
     try:
         method, url, headers, body = _prepare_service_proxy_request(req, url)
     except safe_http.UnsafeProxyUrl:
         return toolkit.abort(409, detail="Invalid upstream URL.")
+
+    # Basemap URLs share the transport, but have no resource policy.
+    inspection = None
+    if resource_format is not None:
+        mode = toolkit.config.get(SERVICE_MODE, "audit")
+        inspection = service_inspection(resource_format, method, url, headers, body)
 
     prefix = "ckanext.geoview.service_proxy."
     try:
@@ -160,6 +167,8 @@ def proxy_service_url(req, url, source_id=None):
             max_redirects=get_service_proxy_max_redirects(),
             max_file_size=get_service_proxy_max_file_size(), allowed_host_ports=exceptions,
         )
+        if inspection:
+            options["inspection"] = inspection
         content_type, encoding, data = preview.run_preview(
             safe_http.fetch_preview, options, get_service_proxy_total_timeout())
     except (ValueError, TypeError):
@@ -168,6 +177,10 @@ def proxy_service_url(req, url, source_id=None):
     except preview.PreviewError as exc:
         log.warning("Geoview proxy source=%s host=%s port=%s elapsed=%.3fs status=%s reason=%s",
                     source_id, exc.host, exc.port, exc.elapsed, exc.status, exc.reason)
+        if inspection:
+            error = inspection.transport_error(source_id, mode, exc)
+            if error is not None:
+                return error
         if exc.plain:
             return _plain_text_response(exc.status, str(exc))
         return toolkit.abort(exc.status, detail=str(exc))
@@ -178,9 +191,11 @@ def proxy_service_url(req, url, source_id=None):
     else:
         response = toolkit.response
         response.body_file.write(data)
-    response.content_type = content_type
-    if encoding:
+    if encoding and (not inspection or mode == "audit"):
         response.charset = encoding
+    if inspection:
+        return inspection.respond(source_id, mode, response, content_type)
+    response.content_type = content_type
     return response
 
 

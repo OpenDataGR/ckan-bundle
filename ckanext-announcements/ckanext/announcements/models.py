@@ -3,9 +3,13 @@ import logging
 
 from sqlalchemy import Column, DateTime
 from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.ext.mutable import MutableDict
 from sqlalchemy.types import Enum, UnicodeText
+
+try:
+    from sqlalchemy.orm import declarative_base
+except ImportError:  # SQLAlchemy 1.3 on CKAN 2.9
+    from sqlalchemy.ext.declarative import declarative_base
 
 from ckan.model.meta import metadata
 from ckan.model.types import make_uuid

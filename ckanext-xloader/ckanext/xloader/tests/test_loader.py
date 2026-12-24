@@ -158,8 +158,10 @@ class TestLoadCsv(TestLoadBase):
             == "'-01':2,3 '1':4 '2011':1 'galway':5"
         )
 
-    # test disabled by default to avoid adding large file to repo and slow test
-    @pytest.mark.skip
+    @pytest.mark.skip(
+        reason="Optional performance test. The large Boston 311 dataset "
+               "is intentionally excluded from the repository."
+    )
     def test_boston_311_complete(self):
         # to get the test file:
         # curl -o ckanext/xloader/tests/samples/boston_311.csv https://data.boston.gov/dataset/8048697b-ad64-4bfc-b090-ee00169f2323/resource/2968e2c0-d479-49ba-a884-4ef523ada3c0/download/311.csv  # noqa
@@ -182,8 +184,10 @@ class TestLoadCsv(TestLoadBase):
         )
         print("Load: {}s".format(time.time() - t0))
 
-    # test disabled by default to avoid adding large file to repo and slow test
-    @pytest.mark.skip
+    @pytest.mark.skip(
+        reason="Optional performance test requiring a locally generated "
+               "sample of 100,000 rows from the Boston 311 dataset."
+    )
     def test_boston_311_sample5(self):
         # to create the test file:
         # head -n 100001 ckanext/xloader/tests/samples/boston_311.csv > ckanext/xloader/tests/samples/boston_311_sample5.csv
@@ -1198,8 +1202,10 @@ class TestLoadTabulator(TestLoadBase):
             u'numeric'
         ]
 
-    # test disabled by default to avoid adding large file to repo and slow test
-    @pytest.mark.skip
+    @pytest.mark.skip(
+        reason="Optional performance test. The large Boston 311 dataset "
+               "is intentionally excluded from the repository."
+    )
     def test_boston_311_complete(self):
         # to get the test file:
         # curl -o ckanext/xloader/tests/samples/boston_311.csv https://data.boston.gov/dataset/8048697b-ad64-4bfc-b090-ee00169f2323/resource/2968e2c0-d479-49ba-a884-4ef523ada3c0/download/311.csv  # noqa
@@ -1222,8 +1228,10 @@ class TestLoadTabulator(TestLoadBase):
         )
         print("Load: {}s".format(time.time() - t0))
 
-    # test disabled by default to avoid adding large file to repo and slow test
-    @pytest.mark.skip
+    @pytest.mark.skip(
+        reason="Optional performance test requiring a locally generated "
+               "sample of 100,000 rows from the Boston 311 dataset."
+    )
     def test_boston_311_sample5(self):
         # to create the test file:
         # head -n 100001 ckanext/xloader/tests/samples/boston_311.csv > ckanext/xloader/tests/samples/boston_311_sample5.csv

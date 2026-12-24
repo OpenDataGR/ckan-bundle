@@ -154,8 +154,10 @@ def direct_request(method, url, *, timeout, headers, blocked_networks=(),
 
 
 def fetch_preview(deadline, target, *, url, timeout, headers, blocked_networks,
-                  allowed_host_ports, proxy, max_file_size, chunk_size):
+                  allowed_host_ports, proxy, max_file_size, chunk_size, inspection=None):
     def fetch(method):
+        if inspection:
+            inspection.upstream(method)
         return direct_request(
             method, url, timeout=timeout, headers=headers, deadline=deadline,
             blocked_networks=blocked_networks, allowed_host_ports=allowed_host_ports,
@@ -172,10 +174,14 @@ def fetch_preview(deadline, target, *, url, timeout, headers, blocked_networks,
 
     try:
         with fetch("HEAD") as response:
+            if inspection:
+                inspection.upstream("HEAD", response.status_code)
             if response.status_code not in (400, 403, 405):
                 response.raise_for_status()
                 check_size(response)
         with fetch("GET") as response:
+            if inspection:
+                inspection.upstream("GET", response.status_code)
             response.raise_for_status()
             check_size(response)
             body = bytearray()

@@ -703,9 +703,12 @@ def archive_resource(context, resource, log, result=None, url_timeout=30):
 
     # Upload to Azure
     try:
+        relative_archive_path = os.path.join(
+            settings.BLOB_ARCHIVE_DIR, resource['id'][:2], resource['id'], file_name)
         uploader = AzureResourceUploader(resource)
-        uploader.upload_stream(result['saved_file'], os.path.join(settings.BLOB_ARCHIVE_DIR, resource['id'][:2], resource['id'], file_name))
-        log.info('Uploaded resource to Azure as: %s', os.path.join(settings.BLOB_ARCHIVE_DIR, resource['id'][:2], resource['id'], file_name))
+        with open(result['saved_file'], 'rb') as file_stream:
+            uploader.upload_stream(file_stream, relative_archive_path)
+        log.info('Uploaded resource to Azure as: %s', relative_archive_path)
     except Exception as e:
         log.error('Azure upload failed: %s', str(e))
         raise ArchiveError(_('Azure upload failed'))
@@ -716,7 +719,6 @@ def archive_resource(context, resource, log, result=None, url_timeout=30):
                     'ckanext-archiver.cache_url_root in config')
         raise ArchiveError(_('No value for ckanext-archiver.cache_url_root in config'))
 
-    relative_archive_path = os.path.join(settings.BLOB_ARCHIVE_DIR, resource['id'][:2], resource['id'], file_name)
     cache_url = urljoin(str(context['cache_url_root']), relative_archive_path)
 
     return {

@@ -14,6 +14,7 @@ from ckan.views.group import (
     # TODO: don't use hidden funcitons
     _get_group_template,
 )
+from ckan.views.dataset import _get_pkg_template
 
 # TODO: don't use hidden funcitons
 from ckan.views.user import _extra_template_variables
@@ -119,9 +120,8 @@ def resource_history(id: str, resource_id: str, activity_id: str) -> str:
 
     if package["id"] != current_pkg["id"]:
         log.info(
-            "Mismatch between pkg id in activity and URL {} {}".format(
-                package["id"], current_pkg["id"]
-            )
+            "Mismatch between pkg id in activity and URL %s %s",
+            package["id"], current_pkg["id"],
         )
         # the activity is not for the package in the URL - don't allow
         # misleading URLs as could be malicious
@@ -186,6 +186,7 @@ def resource_history(id: str, resource_id: str, activity_id: str) -> str:
     tk.g.pkg_dict = package
 
     extra_vars: dict[str, Any] = {
+        "base_template": _get_pkg_template("resource_template", dataset_type),
         "resource_views": resource_views,
         "current_resource_view": current_resource_view,
         "dataset_type": dataset_type,
@@ -248,17 +249,16 @@ def package_history(id: str, activity_id: str) -> Union[Response, str]:
         tk.abort(404, tk._("Dataset not found"))
     if "id" not in pkg_dict or "resources" not in pkg_dict:
         log.info(
-            "Attempt to view unmigrated or badly migrated dataset "
-            "{} {}".format(id, activity_id)
+            "Attempt to view unmigrated or badly migrated dataset %s %s",
+            id, activity_id,
         )
         tk.abort(
             404, tk._("The detail of this dataset activity is not available")
         )
     if pkg_dict["id"] != current_pkg["id"]:
         log.info(
-            "Mismatch between pkg id in activity and URL {} {}".format(
-                pkg_dict["id"], current_pkg["id"]
-            )
+            "Mismatch between pkg id in activity and URL %s %s",
+            pkg_dict["id"], current_pkg["id"],
         )
         # the activity is not for the package in the URL - don't allow
         # misleading URLs as could be malicious
@@ -289,6 +289,7 @@ def package_history(id: str, activity_id: str) -> Union[Response, str]:
     return tk.render(
         "package/history.html",
         {
+            "base_template": _get_pkg_template("read_template", package_type),
             "dataset_type": package_type,
             "pkg_dict": pkg_dict,
             "pkg": pkg,
@@ -385,7 +386,7 @@ def package_changes(id: str) -> Union[Response, str]:  # noqa
             {"id": activity_id, "object_type": "package", "diff_type": "html"},
         )
     except tk.ObjectNotFound as e:
-        log.info("Activity not found: {} - {}".format(str(e), activity_id))
+        log.info("Activity not found: %s - %s", e, activity_id)
         return tk.abort(404, tk._("Activity not found"))
     except tk.NotAuthorized:
         return tk.abort(403, tk._("Unauthorized to view activity data"))
@@ -463,7 +464,7 @@ def package_changes_multiple() -> Union[Response, str]:  # noqa
                 },
             )
         except tk.ObjectNotFound as e:
-            log.info("Activity not found: {} - {}".format(str(e), current_id))
+            log.info("Activity not found: %s - %s", e, current_id)
             return tk.abort(404, tk._("Activity not found"))
         except tk.NotAuthorized:
             return tk.abort(403, tk._("Unauthorized to view activity data"))
@@ -614,7 +615,7 @@ def group_changes(id: str, group_type: str, is_organization: bool) -> str:
             {"id": activity_id, "object_type": "group", "diff_type": "html"},
         )
     except tk.ObjectNotFound as e:
-        log.info("Activity not found: {} - {}".format(str(e), activity_id))
+        log.info("Activity not found: %s - %s", e, activity_id)
         return tk.abort(404, tk._("Activity not found"))
     except tk.NotAuthorized:
         return tk.abort(403, tk._("Unauthorized to view activity data"))
@@ -718,7 +719,7 @@ def group_changes_multiple(is_organization: bool, group_type: str) -> str:
                 },
             )
         except tk.ObjectNotFound as e:
-            log.info("Activity not found: {} - {}".format(str(e), current_id))
+            log.info("Activity not found: %s - %s", e, current_id)
             return tk.abort(404, tk._("Activity not found"))
         except tk.NotAuthorized:
             return tk.abort(403, tk._("Unauthorized to view activity data"))

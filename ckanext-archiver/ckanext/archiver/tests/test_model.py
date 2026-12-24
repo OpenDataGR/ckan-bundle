@@ -10,7 +10,6 @@ Archival = archiver_model.Archival
 class TestArchival(object):
 
     @pytest.fixture(autouse=True)
-    @pytest.mark.usefixtures(u"clean_db")
     def initial_data(self, clean_db):
         archiver_model.init_tables(model.meta.engine)
 

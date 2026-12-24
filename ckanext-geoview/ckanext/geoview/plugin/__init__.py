@@ -13,6 +13,7 @@ from ckan.lib.datapreview import on_same_domain
 from ckan.plugins import toolkit
 
 import ckanext.geoview.utils as utils
+from ckanext.resourceproxy.response_policy import MODES
 
 if toolkit.check_ckan_version("2.9"):
     from ckanext.geoview.plugin.flask_plugin import GeoViewMixin
@@ -123,6 +124,10 @@ class GeoViewBase(p.SingletonPlugin):
         declare_once(
             geoview.service_proxy.total_timeout, str(utils.SERVICE_PROXY_TOTAL_TIMEOUT),
             "Total seconds per upstream preview including DNS, redirects and response body."
+        )
+        declare_once(
+            geoview.service_proxy.response_mode, "audit",
+            "Response validation for service resource previews (audit, basic or strict)."
         )
         declare_once(
             geoview.service_proxy.total_timeout_override, "ini",
@@ -333,6 +338,11 @@ class OLGeoView(GeoViewMixin, GeoViewBase):
     ]
 
     def update_config_schema(self, schema):
+        schema[utils.SERVICE_MODE] = [
+            toolkit.get_validator("ignore_missing"),
+            toolkit.get_validator("not_empty"),
+            toolkit.get_validator("one_of")(MODES),
+        ]
         schema[utils.SERVICE_PROXY_TIMEOUT_OVERRIDE] = [
             toolkit.get_validator("ignore_missing"),
             toolkit.get_validator("not_empty"),

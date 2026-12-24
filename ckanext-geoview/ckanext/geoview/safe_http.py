@@ -517,7 +517,7 @@ def safe_request(
 
 
 def fetch_preview(deadline, target, *, method, url, headers, body, timeout,
-                  max_redirects, max_file_size, allowed_host_ports):
+                  max_redirects, max_file_size, allowed_host_ports, inspection=None):
     def too_large(size):
         return preview.PreviewError(
             409, "Content is too large to be proxied. Allowed file size: %s, Content-Length: %s."
@@ -529,6 +529,8 @@ def fetch_preview(deadline, target, *, method, url, headers, body, timeout,
             max_redirects=max_redirects, deadline=deadline,
             allowed_host_ports=allowed_host_ports, report_target=target,
         ) as upstream:
+            if inspection:
+                inspection.upstream(method, upstream.status_code)
             try:
                 length = int(upstream.headers.get("content-length", ""))
             except (TypeError, ValueError):

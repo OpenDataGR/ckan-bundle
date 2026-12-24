@@ -1,3 +1,5 @@
+from unittest.mock import patch
+
 import pytest
 from bs4 import BeautifulSoup
 
@@ -24,8 +26,10 @@ pytestmark = [
 
 @pytest.fixture
 def admin_headers(migrate_db_for):
-    for plugin in ("activity", "pages", "showcase"):
-        migrate_db_for(plugin)
+    # Keep Alembic from disabling loggers used by later tests.
+    with patch("logging.config.fileConfig"):
+        for plugin in ("activity", "pages", "showcase"):
+            migrate_db_for(plugin)
     return {"Authorization": factories.SysadminWithToken()["token"]}
 
 
@@ -41,7 +45,7 @@ def widget_scripts(app):
 
 @pytest.mark.ckan_config(ACCOUNT, "test-account")
 @pytest.mark.ckan_config(ENABLED, "on")
-def test_userway_toggle_updates_public_footer(app, admin_headers, monkeypatch):
+def test_userway_toggle_updates_public_footer(app, admin_headers, monkeypatch, request):
     page = admin_page(app, admin_headers)
     checkbox = page.select_one("#dg-config-general " + CHECKBOX)
     assert checkbox.has_attr("checked")
@@ -50,6 +54,8 @@ def test_userway_toggle_updates_public_footer(app, admin_headers, monkeypatch):
     assert not page.select_one(f'#admin-config-form [name="{ACCOUNT}"]')
     assert "test-account" not in str(page.select_one("#admin-config-form"))
     assert model.get_system_info(ENABLED) is None
+    # CKAN loads saved settings before clean_db runs in the next pytest session.
+    request.addfinalizer(lambda: model.delete_system_info(ENABLED))
     assert len(widget_scripts(app)) == 1
 
     for checked in (False, True):

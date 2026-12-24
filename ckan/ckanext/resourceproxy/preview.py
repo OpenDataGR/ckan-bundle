@@ -87,10 +87,15 @@ def _produce(fetch, options, deadline, writer):
             def target(host, port):
                 writer.send(("target", host, port))
 
+            inspection = options.get("inspection")
+            if inspection:
+                inspection.report = writer.send
             content_type, encoding, body = fetch(deadline, target, **options)
             deadline.remaining()
             writer.send(("ready", content_type, encoding))
             writer.send_bytes(body)
+            if inspection:
+                inspection.send_result(writer, body)
         except PreviewError as exc:
             writer.send(("error", exc.status, str(exc), exc.plain, exc.reason))
         except Exception as exc:
@@ -114,6 +119,7 @@ def run_preview(fetch, options, seconds):
         target=_produce, args=(fetch, options, deadline, writer), daemon=True,
     )
     host = port = None
+    inspection = options.get("inspection")
     with reader, writer:
         try:
             worker.start()
@@ -122,12 +128,17 @@ def run_preview(fetch, options, seconds):
                 message = reader.recv()
                 if message[0] == "target":
                     _, host, port = message
+                elif message[0] == "upstream":
+                    _, inspection.stage, inspection.status = message
                 elif message[0] == "error":
                     _, status, detail, plain, reason = message
                     raise PreviewError(status, detail, plain=plain, reason=reason)
                 elif message[0] == "ready":
                     body = reader.recv_bytes()
-                    deadline.remaining()
+                    remaining = deadline.remaining()
+                    if inspection:
+                        inspection.host = host
+                        inspection.receive_result(reader, remaining)
                     return message[1], message[2], body
             raise PreviewError(504, "Upstream request timed out.")
         except (EOFError, OSError):

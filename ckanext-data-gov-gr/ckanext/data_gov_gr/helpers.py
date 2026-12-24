@@ -6,6 +6,7 @@ import os
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from html import unescape as html_unescape
+from textwrap import shorten
 from datetime import datetime, timedelta, date as date_cls
 import ckan.plugins as plugins
 import ckan.plugins.toolkit as toolkit
@@ -3276,7 +3277,8 @@ def get_stat_data(stat_id, raw_data=None, variant='full'):
             elif stat_id == 'top_tags':
                 raw_data = stats.top_tags()
             elif stat_id == 'top_creators':
-                raw_data = stats.top_package_creators()
+                # Μόνο για sysadmin (requires_sysadmin), όπως η σελίδα /stats/top-creators
+                raw_data = stats.top_package_creators_for_sysadmin()
             elif stat_id == 'powerbi':
                 return None
         except Exception as e:
@@ -3524,6 +3526,22 @@ def harvest_frequencies(next_helper):
         if str(option.get("value", "")).upper() not in excluded
     ]
 
+@toolkit.chained_helper
+def markdown_extract(next_helper, text, extract_length=190):
+    """
+    Απλό κείμενο από markdown/HTML, χωρίς διπλό escaping στα templates.
+
+    Από το CKAN 2.11.6 το core επιστρέφει str με ήδη escaped entities (π.χ.
+    ``&amp;``), που το Jinja κάνει ξανά escape, οπότε στη σελίδα φαίνεται
+    «&amp;». Εδώ επιστρέφεται το κείμενο χωρίς entities και το escape το κάνει
+    μία φορά το template. Το κόψιμο γίνεται μετά, ώστε να μη μετρούν ούτε να
+    κόβονται τα entities.
+    """
+    plain = html_unescape(str(next_helper(text, extract_length=0)))
+    if not extract_length or len(plain) < extract_length:
+        return plain
+    return shorten(plain, width=extract_length, placeholder='...')
+
 # ---------------------------------------------------------------------------------------
 
 def noindex_nofollow_enabled():
@@ -3670,6 +3688,7 @@ def get_helpers():
         'data_gov_gr_sanitize_html': html_sanitizer.sanitize_html,
         'get_stat_data': get_stat_data,
         'dump_json': dump_json,
+        'markdown_extract': markdown_extract,
     }
 
     if plugins.plugin_loaded("activity"):

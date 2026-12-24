@@ -9,7 +9,6 @@
 - περιεχόμενο από το δημόσιο ``{guides_base_url}/llms-full.txt``
 - όσες σελίδες λείπουν από εκεί, από ``content/page/{page_id}?format=markdown``
 """
-import copy
 import hashlib
 import json
 import logging
@@ -18,8 +17,8 @@ from concurrent.futures import ThreadPoolExecutor
 from html import escape, unescape
 from urllib.parse import quote, urljoin, urlparse
 
-import bleach
 import markdown
+import nh3
 import requests
 from markdown.extensions.toc import slugify_unicode
 
@@ -53,12 +52,15 @@ PRINT_TAGS = set(MARKDOWN_TAGS) | {
     'summary', 'table', 'thead', 'tbody', 'tfoot', 'tr', 'th', 'td',
     'caption', 'mark', 'u', 'small',
 }
-PRINT_ATTRIBUTES = copy.deepcopy(MARKDOWN_ATTRIBUTES)
-PRINT_ATTRIBUTES.setdefault('*', []).extend(['id', 'class'])
-PRINT_ATTRIBUTES.setdefault('img', []).extend(['width', 'height', 'data-size'])
-PRINT_ATTRIBUTES['details'] = ['open']
-PRINT_ATTRIBUTES['th'] = ['colspan', 'rowspan', 'align']
-PRINT_ATTRIBUTES['td'] = ['colspan', 'rowspan', 'align']
+# Το nh3 θέλει sets· το MARKDOWN_ATTRIBUTES έχει lists ως το CKAN 2.11.6 και sets από την 2.11.7
+PRINT_ATTRIBUTES = {tag: set(attrs) for tag, attrs in MARKDOWN_ATTRIBUTES.items()}
+PRINT_ATTRIBUTES.setdefault('*', set()).update({'id', 'class'})
+PRINT_ATTRIBUTES.setdefault('img', set()).update({'width', 'height', 'data-size'})
+PRINT_ATTRIBUTES['details'] = {'open'}
+PRINT_ATTRIBUTES['th'] = {'colspan', 'rowspan', 'align'}
+PRINT_ATTRIBUTES['td'] = {'colspan', 'rowspan', 'align'}
+# Τα ίδια πρωτόκολλα URL που επέτρεπε το bleach
+PRINT_URL_SCHEMES = {'http', 'https', 'mailto'}
 
 _LLMS_HEADER_START_RE = re.compile(r'^>\s*This is part \d+', re.I)
 _LLMS_NEXT_PART_RE = re.compile(r'^>\s*Next part:\s*(\S+)\s*$', re.M)
@@ -84,6 +86,8 @@ _TD_RE = re.compile(r'<td\b[^>]*>(.*?)</td>', re.S)
 _HREF_RE = re.compile(r'\bhref="([^"]*)"')
 _URL_ATTR_RE = re.compile(r'\b(href|src)="([^"]*)"')
 # Μόνο μέσα σε πραγματικά tags (όχι σε κείμενο <code>, που είναι ήδη &lt;…)
+# Ολόκληρο tag, με τα attributes του (και με «>» μέσα σε εισαγωγικά)
+_HTML_TAG_RE = re.compile(r'''</?([a-zA-Z][^\s/<>]*)(?:"[^"]*"|'[^']*'|[^'"<>])*>''')
 _TAG_URL_ATTR_RE = re.compile(r'(<(?:a|img)\b[^>]*?\s)(href|src)="([^"]*)"')
 _MD_ESCAPE_RE = re.compile(r'\\([!-/:-@\[-`{-~])')
 _MD_LINK_RE = re.compile(r'(\]\()([^)\s]+)')
@@ -514,6 +518,19 @@ def _absolutize_urls(html, base_url):
     return _TAG_URL_ATTR_RE.sub(replace, html)
 
 
+def _escape_unknown_tags(html):
+    """
+    Κάνει κείμενο όσα tags δεν επιτρέπονται στην εκτύπωση (π.χ. ``<dataset-id>``).
+
+    Το nh3 τα αφαιρεί, οπότε θα χάνονταν σιωπηλά από τις οδηγίες.
+    """
+    def replace(match):
+        if match.group(1).lower() in PRINT_TAGS:
+            return match.group(0)
+        return escape(match.group(0), quote=False)
+    return _HTML_TAG_RE.sub(replace, html)
+
+
 def render_gitbook_markdown(text, base_url=None):
     """
     Μετατρέπει markdown του GitBook σε καθαρό HTML για εκτύπωση.
@@ -528,10 +545,13 @@ def render_gitbook_markdown(text, base_url=None):
     )
     html = md.convert(_preprocess(text))
     html = _CARDS_TABLE_RE.sub(_cards_table_to_list, html)
-    html = bleach.clean(
-        html, tags=PRINT_TAGS, attributes=PRINT_ATTRIBUTES, strip=False,
+    # Τα μη επιτρεπτά tags φαίνονται ως κείμενο και τα links μένουν χωρίς rel,
+    # όπως πριν με το bleach
+    html = nh3.clean(
+        _escape_unknown_tags(html), tags=PRINT_TAGS, attributes=PRINT_ATTRIBUTES,
+        url_schemes=PRINT_URL_SCHEMES, link_rel=None,
     )
-    # Μετά το bleach, ώστε όλα τα attributes να είναι σε εισαγωγικά
+    # Μετά το nh3, ώστε όλα τα attributes να είναι σε εισαγωγικά
     if base_url:
         html = _absolutize_urls(html, base_url)
     return html

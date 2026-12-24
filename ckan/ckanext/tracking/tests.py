@@ -5,32 +5,41 @@ import pytest
 import ckan.lib.helpers as h
 import ckan.model as model
 
+from ckan.lib import search
 from ckan.tests import factories
 from ckan.tests.helpers import call_action
 from ckanext.tracking import middleware
-from ckanext.tracking.model import TrackingRaw
+from ckanext.tracking.model import TrackingRaw, TrackingSummary
 
 
 @pytest.fixture
-def export(tmp_path):
-    """Export CKAN's tracking data and return it.
-
-    This simulates calling `paster tracking export` on the command line.
-
-    """
-    # FIXME: Can this be done as more of a functional test where we
-    # actually test calling the command and passing the args? By calling
-    # the method directly, we're not testing the command-line parsing.
-    from ckanext.tracking.cli.tracking import export_tracking
+def export(cli, tmp_path):
+    """Run `ckan tracking export` and read the header and data rows."""
+    from ckanext.tracking.cli.tracking import tracking
 
     path = tmp_path / "report.csv"
 
     def exporter():
-        export_tracking(output_filename=path)
-
-        return list(csv.DictReader(path.open("r")))
+        # Limit the summary refresh to the days covered by the test traffic.
+        start = datetime.date.today() - datetime.timedelta(days=1)
+        result = cli.invoke(
+            tracking,
+            ["export", str(path), start.isoformat()],
+            catch_exceptions=False,
+        )
+        assert result.exit_code == 0, result.output
+        with path.open(newline="") as stream:
+            return list(csv.reader(stream))
 
     return exporter
+
+
+@pytest.fixture
+def showcase():
+    package = factories.Dataset(name="demo-app", type="showcase")
+    yield package
+    # Other tests can render search results without the showcase routes.
+    search.clear(package["id"])
 
 
 @pytest.fixture
@@ -584,20 +593,13 @@ class TestTracking(object):
         assert packages[1]["name"] == "the_player_of_games"
         assert packages[2]["name"] == "consider_phlebas"
 
-    @pytest.mark.usefixtures("clean_db")
     def test_export(self, track, export):
-        """`paster tracking export` should export tracking data for all
-        datasets in CSV format.
-
-        Only dataset tracking data is output to CSV file, not resource or page
-        views.
-
-        """
-
+        """Export only viewed datasets, ordered by descending total views."""
         admin = factories.Sysadmin()
 
         package_1 = factories.Dataset(user=admin)
         package_2 = factories.Dataset(user=admin, name="another_package")
+        factories.Dataset(user=admin, name="unviewed_package")
 
         # View the package_1 three times from different IPs.
         url = h.url_for("dataset.read", id=package_1["name"])
@@ -610,13 +612,64 @@ class TestTracking(object):
         track(url, ip="111.222.333.44")
         track(url, ip="111.222.333.55")
 
-        update_tracking_summary()
-        lines = export()
+        assert export() == [
+            [
+                "dataset id",
+                "dataset name",
+                "total views",
+                "recent views (last 2 weeks)",
+            ],
+            [package_1["id"], package_1["name"], "3", "3"],
+            [package_2["id"], package_2["name"], "2", "2"],
+        ]
 
-        assert len(lines) == 2
-        package_1_data = lines[0]
-        assert package_1_data["total views"] == "3"
-        assert package_1_data["recent views (last 2 weeks)"] == "3"
-        package_2_data = lines[1]
-        assert package_2_data["total views"] == "2"
-        assert package_2_data["recent views (last 2 weeks)"] == "2"
+    def test_recent_views_include_dataset_name(self, track):
+        from ckanext.tracking.cli.tracking import ViewCount, _recent_views
+
+        package = factories.Dataset()
+        track(h.url_for("dataset.read", id=package["name"]))
+        update_tracking_summary()
+
+        since = datetime.date.today() - datetime.timedelta(days=14)
+        assert _recent_views(since) == [
+            ViewCount(package["id"], package["name"], 1)
+        ]
+
+    def test_export_without_recent_views(self, export):
+        package = factories.Dataset()
+        TrackingSummary.create(
+            url=h.url_for("dataset.read", id=package["name"]),
+            package_id=package["id"],
+            tracking_type="page",
+            count=4,
+            running_total=4,
+            recent_views=4,
+            tracking_date=datetime.date.today() - datetime.timedelta(days=30),
+        )
+
+        assert export()[1:] == [[package["id"], package["name"], "4", "0"]]
+
+    def test_export_showcase_and_ignore_unmatched_urls(self, track, export, showcase):
+        track("/foo/showcase/" + showcase["name"])
+        track("/foo/about")
+        track("/foo/dataset/unknown-dataset")
+        track("https://example.org/sample.csv", type_="resource")
+        assert model.Session.query(TrackingRaw).count() == 4
+
+        assert export()[1:] == [[showcase["id"], showcase["name"], "1", "1"]]
+
+    def test_tracking_summary_has_package_id_date_index(self, migrate_db_for):
+        import sqlalchemy as sa
+        from ckan import model
+
+        migrate_db_for("tracking")
+        indexes = {
+            index["name"]: index["column_names"]
+            for index in sa.inspect(model.meta.engine).get_indexes(
+                "tracking_summary"
+            )
+        }
+        assert indexes.get("tracking_summary_package_id_date") == [
+            "package_id",
+            "tracking_date",
+        ]

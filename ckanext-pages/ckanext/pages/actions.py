@@ -15,6 +15,16 @@ from ckanext.pages.logic.schema import update_pages_schema
 import ckan.authz as authz
 
 from ckanext.pages import db
+from ckanext.pages.organization_content import clean_organization_source
+
+
+def _is_organization_html(group_id):
+    # The same actions service groups and organizations. Markdown is source
+    # text and is sanitized as HTML only after conversion on display.
+    if not group_id or not tk.config.get('ckanext.pages.editor'):
+        return False
+    group = model.Group.get(group_id)
+    return group is not None and group.is_organization
 
 
 class HTMLFirstImage(HTMLParser):
@@ -24,7 +34,7 @@ class HTMLFirstImage(HTMLParser):
 
     def handle_starttag(self, tag, attrs):
         if tag == 'img' and not self.first_image:
-            self.first_image = dict(attrs)['src']
+            self.first_image = dict(attrs).get('src')
 
 
 def _pages_show(context, data_dict):
@@ -69,7 +79,7 @@ def _pages_list(context, data_dict):
     out_list = []
     for pg in out:
         parser = HTMLFirstImage()
-        parser.feed(pg.content)
+        parser.feed(pg.content or '')
         img = parser.first_image
         pg_row = {'title': pg.title,
                   'content': pg.content,
@@ -113,6 +123,9 @@ def _pages_update(context, data_dict):
 
     if errors:
         raise p.toolkit.ValidationError(errors)
+
+    if data.get('content') and _is_organization_html(org_id):
+        data['content'] = clean_organization_source(data['content'], tk.config.get('ckan.site_url', ''))
 
     out = db.Page.get(group_id=org_id, name=page)
     if not out:
@@ -248,6 +261,9 @@ def pages_revision_restore(context, data_dict):
 
         try:
             revision['current'] = True
+            if _is_organization_html(page.group_id):
+                revision['content'] = clean_organization_source(
+                    revision['content'], tk.config.get('ckan.site_url', ''))
             page.content = revision['content']
             page.save()
             return revision

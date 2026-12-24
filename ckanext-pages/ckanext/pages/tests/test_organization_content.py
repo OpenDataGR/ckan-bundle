@@ -3,7 +3,7 @@ import pytest
 import tinycss2
 from lxml import html
 
-from ckanext.pages.organization_content import scope_organization_html
+from ckanext.pages.organization_content import clean_organization_source, scope_organization_html
 
 
 def test_organization_article_keeps_local_table_styles_and_anchors():
@@ -164,17 +164,17 @@ def test_orphan_document_end_tags_keep_text_and_later_elements():
 
 def test_literal_end_tags_in_css_attributes_and_text_are_preserved():
     source = (
-        '<p data-example="</body>">Example</p>'
+        '<p title="</body>">Example</p>'
         '<style>p::before {content: "</html>"}</style>'
         '<textarea>example </body></textarea>'
     )
     article = html.fromstring(scope_organization_html(source))
-    assert article.find('p').get('data-example') == '</body>'
+    assert article.find('p').get('title') == '</body>'
     assert 'content: "</html>"' in article.find('style').text
-    assert article.find('textarea').text == 'example </body>'
+    assert article.find('textarea') is None
 
 
-def test_removing_metadata_preserves_surrounding_text_and_svg_title():
+def test_removing_metadata_and_inline_svg_preserves_surrounding_text():
     source = (
         '<p>One<link href="theme.css"><meta name="viewport"><base href="/"> two</p>'
         '<svg><title>Map</title><style>path {fill: navy}</style></svg>'
@@ -182,8 +182,7 @@ def test_removing_metadata_preserves_surrounding_text_and_svg_title():
     article = html.fromstring(scope_organization_html(source))
     assert not article.xpath('.//link | .//meta | .//base')
     assert article.find('p').text_content() == 'One two'
-    assert article.find('svg/title').text == 'Map'
-    assert article.find('svg/style').text.startswith('@scope (')
+    assert article.find('svg') is None
 
 
 def test_deeply_nested_article_retains_content():
@@ -198,51 +197,43 @@ def _read_article(rendered, scripting=True):
 
 
 @pytest.mark.parametrize('document', [False, True])
-def test_leading_scripts_and_styles_keep_their_order(document):
+def test_scripts_are_removed_from_head_and_body_but_styles_remain(document):
     head = '<script src="chart.js" defer></script><style>body {color: navy}</style>'
     body = '<p>Chart</p><script type="application/json">[1, 2]</script>'
     source = head + body
     if document:
         source = '<html><head>%s</head><body>%s</body></html>' % (head, body)
     article = _read_article(scope_organization_html(source))
-    assert [node.tag for node in article] == ['script', 'style', 'p', 'script']
-    assert article[0].get('src') == 'chart.js' and 'defer' in article[0].attrib
-    assert ':scope {color: navy}' in article[1].text
-    assert article[3].get('type') == 'application/json'
-    assert article[3].text == '[1, 2]'
+    assert [node.tag for node in article] == ['style', 'p']
+    assert ':scope {color: navy}' in article[0].text
+    assert article[1].text == 'Chart'
 
 
 @pytest.mark.parametrize('prefix', ['', '<p>Chart</p>'])
-def test_noscript_fallback_stays_conditional_and_scoped(prefix):
+def test_noscript_fallback_is_removed_in_both_parsing_modes(prefix):
     source = (
         prefix + '<noscript><style>body {color: navy}</style>'
         '<p>&lt;/noscript&gt; &amp; &lt;em&gt;example&lt;/em&gt;</p></noscript><p>Article</p>'
     )
     rendered = scope_organization_html(source)
-    enabled = _read_article(rendered)
-    assert enabled.find('noscript') is not None
-    assert enabled.find('.//style') is None
-    assert enabled.find('.//em') is None
-    assert enabled.findall('p')[-1].text == 'Article'
-    disabled = _read_article(rendered, scripting=False)
-    assert disabled.find('noscript/p').text == '</noscript> & <em>example</em>'
-    assert disabled.find('noscript/style').text.startswith('@scope (')
-    assert disabled.find('.//em') is None
+    for scripting in (True, False):
+        article = _read_article(rendered, scripting)
+        assert article.find('noscript') is None
+        assert article.find('.//style') is None
+        assert article.find('.//em') is None
+        assert article.findall('p')[-1].text == 'Article'
 
 
 @pytest.mark.parametrize('root', ['svg', 'math'])
 @pytest.mark.parametrize('tag', ['style', 'script'])
-def test_foreign_text_stays_text_when_reparsed(root, tag):
+def test_foreign_content_cannot_become_html_on_reparse(root, tag):
     source = (
         '<{root}><{tag}>g::after {{content: "&lt;title&gt;Legend&lt;/title&gt;"}}'
         '</{tag}></{root}>'
     ).format(root=root, tag=tag)
     article = _read_article(scope_organization_html(source))
-    node = article[0][0]
-    assert len(node) == 0
-    assert '<title>Legend</title>' in node.text
-    if tag == 'style':
-        assert node.text.startswith('@scope (')
+    assert len(article) == 0
+    assert not article.text
 
 
 @pytest.mark.parametrize('root', ['svg', 'math'])
@@ -251,11 +242,87 @@ def test_html_raw_text_elements_are_omitted_in_foreign_content(root):
     children = ''.join('<{0}>example</{0}>'.format(tag) for tag in tags)
     source = '<{0}>{1}</{0}><iframe title="Map"></iframe>'.format(root, children)
     article = _read_article(scope_organization_html(source))
-    assert len(article[0]) == 0
-    assert article.find('iframe').get('title') == 'Map'
+    assert len(article) == 0
 
 
-@pytest.mark.parametrize('tag', ['pre', 'listing', 'textarea'])
+@pytest.mark.parametrize('tag', ['pre', 'listing'])
 def test_initial_blank_line_survives_html5_reparse(tag):
     source = '<{0}>\n\nExample</{0}>'.format(tag)
     assert _read_article(scope_organization_html(source)).find(tag).text == '\nExample'
+
+
+@pytest.mark.parametrize('prepare', [scope_organization_html, clean_organization_source])
+def test_article_policy_removes_active_content_and_keeps_formatting(prepare):
+    source = (
+        '<script src="/chart.js"></script><header id="top" class="weather">'
+        '<nav aria-label="Sections"><a href="#qc">Quality</a></nav></header>'
+        '<section id="qc" data-module="widget" onclick="handler()">'
+        '<a href="javascript:void(0)">Link</a>'
+        '<img src="/station.png" onerror="handler()" alt="Station">'
+        '<video controls poster="/still.jpg"><source src="/rain.mp4" type="video/mp4"></video>'
+        '<object data="/file">Fallback</object><embed src="/file"></section>'
+    )
+    article = html.fragment_fromstring(prepare(source), create_parent=True)
+    assert not article.xpath('.//script | .//object | .//embed | .//*[@onclick or @onerror or @data-module]')
+    assert article.find('.//header').get('class') == 'weather'
+    assert article.find('.//nav').get('aria-label') == 'Sections'
+    assert article.find('.//nav/a').get('href') == '#qc'
+    assert article.find('.//section').get('id') == 'qc'
+    assert article.find('.//section/a').get('href') is None
+    assert article.find('.//img').get('src') == '/station.png'
+    assert article.find('.//video/source').get('src') == '/rain.mp4'
+
+
+def test_resaving_pasted_document_keeps_one_wrapper_and_unscoped_styles():
+    source = (
+        '<html lang="el"><head><style>body.dark { color: navy; }</style></head>'
+        '<body class="dark" style="line-height: 1.6"><p>MeteoKav</p></body></html>'
+    )
+    saved = clean_organization_source(source)
+    assert clean_organization_source(saved) == saved
+    assert 'body.dark' in saved and '@scope' not in saved
+    article = html.fromstring(scope_organization_html(saved))
+    assert article.get('class') == 'ckanext-pages-org-article dark'
+    assert article.get('lang') == 'el'
+    assert article.get('style') == 'line-height: 1.6'
+    assert article.find('div') is None
+    assert ':scope.dark' in article.find('style').text
+
+
+def test_css_filter_keeps_layout_and_removes_only_disallowed_declarations():
+    source = (
+        '<style>@import "theme.css"; body {display:grid; behavior: url(/file); color:navy}'
+        'td {padding:.55rem .75rem; background:url("/station.png")}</style>'
+        '<p style="color: green; width:expression(1); margin: 2rem auto">Text</p>'
+    )
+    for result in (clean_organization_source(source), scope_organization_html(source)):
+        assert 'behavior' not in result and 'expression' not in result
+        assert 'theme.css' not in result
+        assert 'display:grid' in result and 'color:navy' in result
+        assert 'padding:.55rem .75rem' in result and '/station.png' in result
+        assert 'color: green' in result and 'margin: 2rem auto' in result
+
+
+_VIEW = '/dataset/rain/resource/12345678-1234-1234-1234-123456789abc/view/abcdefab-1234-1234-1234-123456789abc'
+
+
+@pytest.mark.parametrize('prefix', ['', '/el', 'https://portal.example', 'https://portal.example/en'])
+def test_local_ckan_view_survives_save_and_display(prefix):
+    src = prefix + _VIEW
+    source = '<iframe src="%s" data-ckan-view-embed="true" width="100%%" srcdoc="preview"></iframe>' % src
+    saved = clean_organization_source(source, 'https://portal.example')
+    frame = html.fromstring(scope_organization_html(saved, 'https://portal.example')).find('iframe')
+    assert frame.get('src') == src
+    assert frame.get('data-ckan-view-embed') == 'true'
+    assert frame.get('width') == '100%'
+    assert 'srcdoc' not in frame.attrib
+
+
+@pytest.mark.parametrize('src', [
+    'https://other.example' + _VIEW, '//other.example' + _VIEW, _VIEW + '?preview=1',
+    'https://portal.example/other', '/dataset/other', '', _VIEW + '/extra',
+])
+def test_only_saved_portal_views_can_be_embedded(src):
+    source = '<iframe src="%s" data-ckan-view-embed="true"></iframe><p>After</p>' % src
+    assert clean_organization_source(source, 'https://portal.example') == '<p>After</p>'
+    assert '<iframe' not in scope_organization_html(source, 'https://portal.example')

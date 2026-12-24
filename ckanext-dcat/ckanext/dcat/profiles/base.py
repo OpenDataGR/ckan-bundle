@@ -973,11 +973,14 @@ class RDFProfile(object):
         return dataset_dict
 
     def _set_list_dataset_value(self, dataset_dict, key, value):
-        schema_field = self._schema_field(key)
-        if schema_field and "scheming_multiple_text" in schema_field["validators"]:
-            return self._set_dataset_value(dataset_dict, key, value)
-        else:
-            return self._set_dataset_value(dataset_dict, key, json.dumps(value))
+        schema_field = self._schema_field(key) or {}
+        validators = (schema_field.get("validators") or "").split()
+        # Scheming's multi-value validators handle lists directly. Plain text
+        # fields and extras need JSON, even for a single item.
+        list_validators = {"scheming_multiple_text", "scheming_multiple_choice"}
+        if list_validators.isdisjoint(validators):
+            value = json.dumps(value)
+        return self._set_dataset_value(dataset_dict, key, value)
 
     def _set_list_resource_value(self, resource_dict, key, value):
         schema_field = self._schema_resource_field(key)
