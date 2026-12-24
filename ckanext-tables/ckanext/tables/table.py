@@ -1,0 +1,345 @@
+from __future__ import annotations
+
+import copy
+import uuid
+from collections.abc import Callable
+from dataclasses import dataclass
+from dataclasses import field as dataclass_field
+from typing import Any
+
+import ckan.plugins.toolkit as tk
+from ckan.types import Context
+
+from ckanext.tables import formatters, types
+from ckanext.tables.data_sources import BaseDataSource
+from ckanext.tables.exporters import ExporterBase
+from ckanext.tables.utils import CacheManager
+
+COLUMN_ACTIONS_FIELD = "__table_actions"
+
+
+@dataclass
+class TableDefinition:
+    """Table definition.
+
+    Attributes:
+        name: Unique identifier for the table.
+        data_source: Data source for the table.
+        ajax_url: (Optional) URL to fetch data from. Defaults to an auto-generated URL.
+        columns: (Optional) List of ColumnDefinition objects.
+        row_actions: (Optional) List of RowActionDefinition objects.
+        bulk_actions: (Optional) List of BulkActionDefinition objects for action on multiple rows.
+        table_actions: (Optional) List of TableActionDefinition objects for actions on the table itself.
+        exporters: (Optional) List of exporter classes for exporting table data.
+        placeholder: (Optional) Placeholder text for an empty table.
+        page_size: (Optional) Number of rows per page. Defaults to 10.
+        table_template: (Optional) Template to render the table. Defaults to `tables/base.html`.
+        cache_ttl: (Optional) Time-to-live for cached table data in seconds. Defaults to 300 seconds.
+    """
+
+    name: str
+    data_source: BaseDataSource
+    ajax_url: str | None = None
+    columns: list[ColumnDefinition] = dataclass_field(default_factory=list)
+    row_actions: list[RowActionDefinition] = dataclass_field(default_factory=list)
+    bulk_actions: list[BulkActionDefinition] = dataclass_field(default_factory=list)
+    table_actions: list[TableActionDefinition] = dataclass_field(default_factory=list)
+    exporters: list[type[ExporterBase]] = dataclass_field(default_factory=list)
+    placeholder: str | None = None
+    page_size: int = 10
+    table_template: str = "tables/base.html"
+    cache_ttl: int = 300  # seconds
+
+    def __post_init__(self):
+        self._cache_manager = CacheManager(cache_ttl=self.cache_ttl)
+        self._table_data = self._cache_manager.get(self.name)
+
+        self.id = f"table_{self.name}_{uuid.uuid4().hex[:8]}"
+
+        if self.placeholder is None:
+            self.placeholder = tk._("No data found")
+
+        if self.row_actions:
+            self.columns.append(
+                ColumnDefinition(
+                    field=COLUMN_ACTIONS_FIELD,
+                    title=tk._(""),
+                    formatters=[(formatters.ActionsFormatter, {})],
+                    filterable=False,
+                    tabulator_formatter="html",
+                    sortable=False,
+                    resizable=False,
+                    width=50,
+                ),
+            )
+
+    def get_tabulator_config(self) -> dict[str, Any]:
+        columns = [col.to_dict() for col in self.columns]
+
+        options: dict[str, Any] = {
+            "columns": columns,
+            "placeholder": self.placeholder,
+            "sortMode": "remote",
+            "layout": "fitColumns",
+            "pagination": True,
+            "paginationMode": "remote",
+            "paginationSize": self.page_size,
+            "paginationSizeSelector": [5, 10, 25, 50, 100],
+            "minHeight": 300,
+        }
+
+        if self.ajax_url:
+            options["ajaxURL"] = self.ajax_url
+
+        if bool(self.bulk_actions):
+            options.update(
+                {
+                    "rowHeader": {
+                        "headerSort": False,
+                        "resizable": False,
+                        "headerHozAlign": "center",
+                        "hozAlign": "center",
+                        "vertAlign": "middle",
+                        "formatter": "rowSelection",
+                        "titleFormatter": "rowSelection",
+                        "width": 50,
+                    }
+                }
+            )
+
+        return options
+
+    def get_row_actions(self) -> dict[str, dict[str, Any]]:
+        return {
+            action.action: {
+                "name": action.action,
+                "label": action.label,
+                "icon": action.icon,
+                "with_confirmation": action.with_confirmation,
+            }
+            for action in self.row_actions
+        }
+
+    def render_table(self, **kwargs: Any) -> str:
+        return tk.render(self.table_template, extra_vars={"table": self, **kwargs})
+
+    def get_data(self, params: types.QueryParams) -> list[Any]:
+        return [self._apply_formatters(dict(row)) for row in self.get_raw_data(params)]
+
+    def get_raw_data(self, params: types.QueryParams, paginate: bool = True) -> list[dict[str, Any]]:
+        if not paginate:
+            return self.data_source.filter(params.filters).sort(params.sort_by, params.sort_order).all()
+
+        return (
+            self.data_source.filter(params.filters)
+            .sort(params.sort_by, params.sort_order)
+            .paginate(params.page, params.size)
+            .all()
+        )
+
+    def get_total_count(self, params: types.QueryParams) -> int:
+        cached_count = self.get_cached_total_count(params)
+
+        if cached_count:
+            return cached_count
+
+        # for total count we only apply filter, without sort and pagination
+        count = self.data_source.filter(params.filters).count()
+
+        self.set_cached_total_count(params, count)
+
+        return count
+
+    def get_cached_total_count(self, params: types.QueryParams) -> int | None:
+        result = self._table_data.get(str(params)) if params.filters else self._table_data.get("total_count")
+
+        if result is not None:
+            return int(result)
+
+    def set_cached_total_count(self, params: types.QueryParams, count: int) -> None:
+        if params.filters:
+            self._table_data[str(params)] = count
+        else:
+            self._table_data["total_count"] = count
+
+        self._cache_manager.save(self.name, self._table_data)
+
+    def _apply_formatters(self, row: dict[str, Any]) -> dict[str, Any]:
+        """Apply formatters to each cell in a row."""
+        formatted_row = copy.deepcopy(row)
+
+        for column in self.columns:
+            cell_value = row.get(column.field)
+
+            if not column.formatters:
+                continue
+
+            for formatter_class, formatter_options in column.formatters:
+                cell_value = formatter_class(column, formatted_row, row, self).format(cell_value, formatter_options)
+
+            formatted_row[column.field] = cell_value
+
+        return formatted_row
+
+    @classmethod
+    def check_access(cls, context: Context) -> None:
+        """Check if the current user has access to view the table.
+
+        This class method can be overridden in subclasses to implement
+        custom access control logic.
+
+        By default, it checks if the user has the `sysadmin` permission,
+        which means that the table is available only to system administrators.
+
+        Raises:
+            tk.NotAuthorized: If the user does not have an access
+        """
+        tk.check_access("sysadmin", context)
+
+    def get_bulk_action(self, action: str) -> BulkActionDefinition | None:
+        return next((a for a in self.bulk_actions if a.action == action), None)
+
+    def get_table_action(self, action: str) -> TableActionDefinition | None:
+        return next((a for a in self.table_actions if a.action == action), None)
+
+    def get_row_action(self, action: str) -> RowActionDefinition | None:
+        return next((a for a in self.row_actions if a.action == action), None)
+
+    def get_exporter(self, name: str) -> type[ExporterBase] | None:
+        return next((e for e in self.exporters if e.name == name), None)
+
+    def refresh_data(self) -> None:
+        self._cache_manager.delete(self.name)
+
+
+@dataclass(frozen=True)
+class ColumnDefinition:
+    """Column definition.
+
+    Attributes:
+        field: The field name in the data dictionary.
+        title: The display title for the column. Defaults to a formatted version of `field`.
+        formatters: List of custom server-side formatters to apply to the column's value.
+        tabulator_formatter: The name of a built-in Tabulator.js formatter (e.g., "plaintext").
+        tabulator_formatter_params: Parameters for the built-in tabulator formatter.
+        width: The width of the column in pixels.
+        min_width: The minimum width of the column in pixels.
+        visible: Whether the column is visible.
+        sorter: The default sorter for the column (e.g., "string", "number").
+        filterable: Whether the column can be filtered by the user.
+        resizable: Whether the column is resizable by the user.
+        tooltip: Whether to show a tooltip with the full content on hover.
+        vertical_align: Vertical alignment of the column content. Defaults to "middle".
+        horizontal_align: Horizontal alignment of the column content. Defaults to "".
+    """
+
+    field: str
+    title: str | None = None
+    formatters: list[tuple[type[formatters.BaseFormatter], dict[str, Any]]] = dataclass_field(default_factory=list)
+    tabulator_formatter: str | None = None
+    tabulator_formatter_params: dict[str, Any] = dataclass_field(default_factory=dict)
+    width: int | None = None
+    min_width: int | None = None
+    visible: bool = True
+    sortable: bool = True
+    filterable: bool = True
+    resizable: bool = True
+    tooltip: bool = False
+    vertical_align: str = "middle"
+    horizontal_align: str = ""
+
+    def __post_init__(self):
+        if self.title is None:
+            object.__setattr__(self, "title", self.field.replace("_", " ").title())
+
+    def to_dict(self) -> dict[str, Any]:
+        """Convert the column definition to a dict for JSON serialization."""
+        result = {
+            "field": self.field,
+            "title": self.title,
+            "visible": self.visible,
+            "resizable": self.resizable,
+            "tooltip": self.tooltip,
+            "vertAlign": self.vertical_align,
+            "hozAlign": self.horizontal_align,
+        }
+
+        mappings = {
+            "width": "width",
+            "min_width": "minWidth",
+            "tabulator_formatter": "formatter",
+            "tabulator_formatter_params": "formatterParams",
+        }
+
+        for name, tabulator_name in mappings.items():
+            if value := getattr(self, name):
+                result[tabulator_name] = value
+
+        if self.sortable:
+            result["sorter"] = "string"
+        else:
+            result["headerSort"] = False
+
+        return result
+
+
+@dataclass(frozen=True)
+class BulkActionDefinition:
+    """Defines an action that can be performed on multiple rows.
+
+    Attributes:
+        action: Unique identifier for the action.
+        label: Display label for the action.
+        callback: Function to be called when the action is triggered.
+        icon: (Optional) Icon class for the action.
+    """
+
+    action: str
+    label: str
+    callback: Callable[[list[types.Row]], types.ActionHandlerResult]
+    icon: str | None = None
+
+    def __call__(self, rows: list[types.Row]) -> types.ActionHandlerResult:
+        return self.callback(rows)
+
+
+@dataclass(frozen=True)
+class TableActionDefinition:
+    """Defines an action that can be performed on the table itself.
+
+    Attributes:
+        action: Unique identifier for the action.
+        label: Display label for the action.
+        callback: Function to be called when the action is triggered.
+        icon: (Optional) Icon class for the action.
+    """
+
+    action: str
+    label: str
+    callback: Callable[..., types.ActionHandlerResult]
+    icon: str | None = None
+
+    def __call__(self) -> types.ActionHandlerResult:
+        return self.callback()
+
+
+@dataclass(frozen=True)
+class RowActionDefinition:
+    """Defines an action that can be performed on a row.
+
+    Attributes:
+        action: Unique identifier for the action.
+        label: Display label for the action.
+        callback: Function to be called when the action is triggered.
+        icon: (Optional) Icon class for the action.
+        with_confirmation: (Optional) Whether to show a confirmation dialog before executing the action.
+    """
+
+    action: str
+    label: str
+    callback: Callable[[types.Row], types.ActionHandlerResult]
+    icon: str | None = None
+    with_confirmation: bool = False
+
+    def __call__(self, row: types.Row) -> types.ActionHandlerResult:
+        return self.callback(row)
